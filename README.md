@@ -75,7 +75,9 @@ Run `make` to list every target. The ones you'll use most:
 | `make lag` | Kafka consumer lag for `openobserve-sink` |
 | `make reload` | rebuild the image and restart the app on it |
 | `make test` / `make lint` | Go checks and unit tests / kubeconform on both kustomizations |
-| `make down` | delete the cluster |
+| `make down` | delete the cluster (with its volumes); keep images for a fast `make up` |
+| `make clean` | remove everything this project created: port-forwards, cluster + volumes, app image |
+| `make purge` | `clean` plus the pinned third-party images (kind node, Kafka, Fluent Bit, OpenObserve, RustFS, s5cmd, Go/distroless bases) and unused Docker build cache; Docker's build cache is shared with other projects, and `docker builder prune -a` clears all of it |
 
 ## What gets logged
 

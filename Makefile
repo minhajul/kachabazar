@@ -20,7 +20,7 @@ rollout-status = $(KUBECTL) -n $(1) get $(2) -o name | \
 	xargs -r -n1 $(KUBECTL) -n $(1) rollout status --timeout=$(TIMEOUT)
 
 .DEFAULT_GOAL := help
-.PHONY: help up cluster build load deploy-logging deploy-app reload ui chaos logs lag status test lint down
+.PHONY: help up cluster build load deploy-logging deploy-app reload ui chaos logs lag status test lint down clean purge
 
 ##@ Lifecycle
 
@@ -60,8 +60,24 @@ reload: build load ## Rebuild the image and restart the app pods on it
 	$(KUBECTL) -n kachabazar rollout restart deployment
 	$(call rollout-status,kachabazar,deployment)
 
-down: ## Delete the kind cluster
+down: ## Delete the kind cluster (keeps images)
 	$(KIND) delete cluster --name $(CLUSTER)
+
+clean: ## Remove everything this project created: port-forwards, cluster + volumes, app image
+	-pkill -f 'kubectl --context kind-$(CLUSTER) .*port-forward'
+	$(KIND) delete cluster --name $(CLUSTER)
+	-docker image rm $(IMAGE)
+
+purge: clean ## clean + the third-party images this lab uses + unused Docker build cache (shared)
+	@{ kubectl kustomize deploy/logging | awk '$$1 == "image:" {print $$2}'; \
+	   awk '/image: &node/ {print $$3}' deploy/kind-config.yaml | sed 's/:[^@]*@/@/'; \
+	   awk '$$1 == "FROM" {for (i = 2; i <= NF; i++) if ($$i !~ /^--/) {print $$i; break}}' Dockerfile; \
+	 } | sort -u | while read -r img; do \
+		if docker image rm "$$img" >/dev/null 2>&1; then echo "removed     $$img"; \
+		else echo "not present $$img"; fi; \
+	done
+	@echo "Pruning unused Docker build cache (shared with other projects; it is only a cache)"
+	docker builder prune -f
 
 ##@ Use
 
