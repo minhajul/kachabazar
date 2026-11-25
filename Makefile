@@ -1,24 +1,37 @@
-# kachabazar logging lab
-#   make up      -> kind cluster + image + logging stack + app
-#   make ui      -> OpenObserve on :5080, RustFS console on :9001
-#   make chaos   -> burst of N log lines from the gateway (N=10000)
+# kachabazar logging lab. `make` (or `make help`) lists the targets.
+
+SHELL       := bash
+.SHELLFLAGS := -eu -o pipefail -c
+MAKEFLAGS   += --no-print-directory
 
 CLUSTER ?= kachabazar
 IMAGE   ?= kachabazar:dev
-N       ?= 10000
+TIMEOUT ?= 300s
+N       ?= 10000# lines per chaos burst
+RPS     ?=# optional chaos rate limit (lines/s); empty = as fast as possible
 # Use an installed kind if present, otherwise run the pinned version via `go run`.
-KIND    ?= $(shell command -v kind 2>/dev/null || echo go run sigs.k8s.io/kind@v0.33.0)
+KIND    ?= $(or $(shell command -v kind 2>/dev/null),go run sigs.k8s.io/kind@v0.33.0)
 # Always target the lab cluster, never whatever context happens to be current.
 KUBECTL ?= kubectl --context kind-$(CLUSTER)
-TIMEOUT ?= 300s
+KUBECONFORM ?= go run github.com/yannh/kubeconform/cmd/kubeconform@v0.8.0
+
+# rollout-status <namespace> <kind>: wait for every resource of that kind in the namespace.
+rollout-status = $(KUBECTL) -n $(1) get $(2) -o name | \
+	xargs -r -n1 $(KUBECTL) -n $(1) rollout status --timeout=$(TIMEOUT)
 
 .DEFAULT_GOAL := help
-.PHONY: help cluster build load deploy-logging deploy-app up ui chaos logs lag down test
+.PHONY: help up cluster build load deploy-logging deploy-app reload ui chaos logs lag status test lint down
 
-help: ## Show targets
-	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-15s %s\n", $$1, $$2}'
+##@ Lifecycle
 
-cluster: ## Create the kind cluster (1 control-plane + 2 workers)
+help: ## Show this help
+	@awk 'BEGIN {FS = ":.*## "} /^##@/ {printf "\n%s\n", substr($$0, 5)} \
+		/^[a-z-]+:.*## / {printf "  %-15s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
+
+up: cluster build load deploy-logging deploy-app ## Everything, in order: cluster, image, logging stack, app
+	@echo; echo "Ready. Run 'make ui' and open http://localhost:5080"
+
+cluster: ## Create the kind cluster (1 control-plane + 2 workers); no-op if it exists
 	@if $(KIND) get clusters 2>/dev/null | grep -qx '$(CLUSTER)'; then \
 		echo "kind cluster '$(CLUSTER)' already exists"; \
 	else \
@@ -33,47 +46,61 @@ load: ## Load the app image into the kind nodes
 
 deploy-logging: ## Deploy RustFS, OpenObserve, Kafka and Fluent Bit (namespace logging)
 	$(KUBECTL) apply -k deploy/logging
-	$(KUBECTL) -n logging wait --for=condition=complete job/rustfs-create-bucket job/kafka-create-topics --timeout=$(TIMEOUT)
-	@for r in statefulset/rustfs statefulset/kafka statefulset/openobserve daemonset/fluent-bit deployment/fluent-bit-consumer; do \
-		$(KUBECTL) -n logging rollout status $$r --timeout=$(TIMEOUT) || exit 1; \
-	done
+	$(KUBECTL) -n logging wait --for=condition=complete --timeout=$(TIMEOUT) \
+		job/rustfs-create-bucket job/kafka-create-topics
+	$(call rollout-status,logging,statefulset)
+	$(call rollout-status,logging,daemonset)
+	$(call rollout-status,logging,deployment)
 
-deploy-app: ## Deploy the four kachabazar services (namespace kachabazar)
+deploy-app: ## Deploy the four services (namespace kachabazar); also applies ConfigMap edits
 	$(KUBECTL) apply -k deploy/app
-	@for d in gateway orders inventory payments; do \
-		$(KUBECTL) -n kachabazar rollout status deployment/$$d --timeout=$(TIMEOUT) || exit 1; \
-	done
+	$(call rollout-status,kachabazar,deployment)
 
-up: cluster build load deploy-logging deploy-app ## Everything, in order
-	@echo; echo "Ready. Run 'make ui' and open http://localhost:5080"
+reload: build load ## Rebuild the image and restart the app pods on it
+	$(KUBECTL) -n kachabazar rollout restart deployment
+	$(call rollout-status,kachabazar,deployment)
+
+down: ## Delete the kind cluster
+	$(KIND) delete cluster --name $(CLUSTER)
+
+##@ Use
 
 ui: ## Port-forward OpenObserve (:5080) and the RustFS console (:9001); Ctrl-C to stop
-	@echo "OpenObserve:    http://localhost:5080  (user/password: deploy/logging/secrets.example.yaml)"
-	@echo "RustFS console: http://localhost:9001  (access/secret key: same file)"
+	@echo "OpenObserve:    http://localhost:5080  (credentials: deploy/logging/secrets.example.yaml)"
+	@echo "RustFS console: http://localhost:9001"
 	@trap 'kill 0' INT TERM EXIT; \
 	$(KUBECTL) -n logging port-forward svc/openobserve 5080:5080 & \
 	$(KUBECTL) -n logging port-forward svc/rustfs 9001:9001 & \
 	wait
 
-chaos: ## POST /chaos?n=$(N) to the gateway through a temporary port-forward
-	@set -e; \
-	$(KUBECTL) -n kachabazar port-forward svc/gateway 18080:8080 >/dev/null 2>&1 & pf=$$!; \
+chaos: ## Burst of N log lines from the gateway (N=10000, optional RPS=...)
+	@$(KUBECTL) -n kachabazar port-forward svc/gateway 18080:8080 >/dev/null 2>&1 & pf=$$!; \
 	trap "kill $$pf 2>/dev/null" EXIT; \
-	for i in $$(seq 1 30); do curl -fs localhost:18080/healthz >/dev/null 2>&1 && break; sleep 0.5; done; \
-	curl -fsS -X POST "localhost:18080/chaos?n=$(N)"; echo
+	for _ in $$(seq 1 30); do curl -fs localhost:18080/healthz >/dev/null && break; sleep 0.5; done; \
+	curl -sS -X POST "localhost:18080/chaos?n=$(N)$(if $(RPS),&rps=$(RPS))"
 
-logs: ## Tail app logs from all pods
+logs: ## Tail logs from all app pods
 	$(KUBECTL) -n kachabazar logs -f --prefix --tail=20 --max-log-requests=10 \
 		-l app.kubernetes.io/name=kachabazar
 
-lag: ## Show Kafka consumer-group lag for openobserve-sink
-	$(KUBECTL) -n logging exec kafka-0 -- env KAFKA_HEAP_OPTS=-Xmx128m /opt/kafka/bin/kafka-consumer-groups.sh \
-		--bootstrap-server localhost:9092 --describe --group openobserve-sink
+lag: ## Kafka consumer-group lag for openobserve-sink
+	$(KUBECTL) -n logging exec kafka-0 -- env KAFKA_HEAP_OPTS=-Xmx128m \
+		/opt/kafka/bin/kafka-consumer-groups.sh --bootstrap-server localhost:9092 \
+		--describe --group openobserve-sink
 
-down: ## Delete the kind cluster
-	$(KIND) delete cluster --name $(CLUSTER)
+status: ## Pods in both namespaces
+	$(KUBECTL) get pods -n logging -o wide
+	@echo
+	$(KUBECTL) get pods -n kachabazar -o wide
 
-test: ## gofmt check, go vet, unit tests
+##@ Checks
+
+test: ## gofmt check, go vet, unit tests (race detector)
 	@test -z "$$(gofmt -l .)" || { echo "gofmt needed:"; gofmt -l .; exit 1; }
 	go vet ./...
 	go test -race ./...
+
+lint: ## Render both kustomizations and validate them with kubeconform
+	@for d in deploy/app deploy/logging; do \
+		printf '%-16s ' "$$d"; kubectl kustomize $$d | $(KUBECONFORM) -strict -summary -; \
+	done
