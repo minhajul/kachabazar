@@ -63,7 +63,7 @@ func TestJSONLoggerFields(t *testing.T) {
 	var buf bytes.Buffer
 	log := New(&buf, "orders", slog.LevelInfo, JSON)
 	ctx := trace.WithID(context.Background(), "abc123")
-	log.InfoContext(ctx, "order received", "order_id", "ord-1", "qty", 2)
+	log.With("order_id", "ord-1").InfoContext(ctx, "order received", "qty", 2)
 	log.DebugContext(ctx, "filtered out")
 
 	line := strings.TrimSpace(buf.String())
@@ -82,8 +82,8 @@ func TestJSONLoggerFields(t *testing.T) {
 			t.Errorf("field %s = %v, want %v", k, m[k], want)
 		}
 	}
-	// Key order: time, level, msg, service, trace_id, then call-site fields.
-	if !regexp.MustCompile(`^\{"time":.*"level":.*"msg":.*"service":.*"trace_id":.*"order_id"`).MatchString(line) {
+	// Key order: time, level, msg, service, trace_id, then With() and call-site fields.
+	if !regexp.MustCompile(`^\{"time":"[^"]+Z","level":"INFO","msg":"order received","service":"orders","trace_id":"abc123","order_id":"ord-1","qty":2\}$`).MatchString(line) {
 		t.Errorf("unexpected field order: %s", line)
 	}
 }

@@ -34,10 +34,18 @@ func New(w io.Writer, service string, level slog.Level, format Format) *slog.Log
 	case Text:
 		h = newTextHandler(w, service, level)
 	default:
-		h = &traceHandler{next: slog.NewJSONHandler(w, &slog.HandlerOptions{Level: level}).
+		h = &traceHandler{next: slog.NewJSONHandler(w, &slog.HandlerOptions{Level: level, ReplaceAttr: utcTime}).
 			WithAttrs([]slog.Attr{slog.String("service", service)})}
 	}
 	return slog.New(h)
+}
+
+// utcTime renders the record time in UTC so every service (and both formats) agree.
+func utcTime(groups []string, a slog.Attr) slog.Attr {
+	if len(groups) == 0 && a.Key == slog.TimeKey && a.Value.Kind() == slog.KindTime {
+		a.Value = slog.TimeValue(a.Value.Time().UTC())
+	}
+	return a
 }
 
 // ParseLevel maps LOG_LEVEL values to slog levels. Unknown values return an error
@@ -70,9 +78,15 @@ func LevelForStatus(status int) slog.Level {
 	}
 }
 
-// traceHandler injects trace_id (from ctx) as the first record attribute, so JSON
-// lines read: time, level, msg, service, trace_id, <call-site fields>.
-type traceHandler struct{ next slog.Handler }
+// traceHandler injects trace_id (from ctx) right after "service", so JSON lines
+// always read: time, level, msg, service, trace_id, <other fields>.
+//
+// Attributes added with Logger.With are held back and emitted after trace_id
+// (the wrapped JSON handler would otherwise pre-render them before it).
+type traceHandler struct {
+	next  slog.Handler
+	attrs []slog.Attr
+}
 
 func (h *traceHandler) Enabled(ctx context.Context, l slog.Level) bool {
 	return h.next.Enabled(ctx, l)
@@ -80,19 +94,23 @@ func (h *traceHandler) Enabled(ctx context.Context, l slog.Level) bool {
 
 func (h *traceHandler) Handle(ctx context.Context, r slog.Record) error {
 	id := trace.FromContext(ctx)
-	if id == "" {
+	if id == "" && len(h.attrs) == 0 {
 		return h.next.Handle(ctx, r)
 	}
 	nr := slog.NewRecord(r.Time, r.Level, r.Message, r.PC)
-	nr.AddAttrs(slog.String("trace_id", id))
+	if id != "" {
+		nr.AddAttrs(slog.String("trace_id", id))
+	}
+	nr.AddAttrs(h.attrs...)
 	r.Attrs(func(a slog.Attr) bool { nr.AddAttrs(a); return true })
 	return h.next.Handle(ctx, nr)
 }
 
 func (h *traceHandler) WithAttrs(as []slog.Attr) slog.Handler {
-	return &traceHandler{next: h.next.WithAttrs(as)}
+	return &traceHandler{next: h.next, attrs: append(h.attrs[:len(h.attrs):len(h.attrs)], as...)}
 }
 
+// WithGroup materialises held attributes first so they stay outside the group.
 func (h *traceHandler) WithGroup(name string) slog.Handler {
-	return &traceHandler{next: h.next.WithGroup(name)}
+	return &traceHandler{next: h.next.WithAttrs(h.attrs).WithGroup(name)}
 }
