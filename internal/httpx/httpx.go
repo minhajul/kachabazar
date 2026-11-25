@@ -61,7 +61,7 @@ func Wrap(log *slog.Logger, next http.Handler) http.Handler {
 				slog.String("method", r.Method),
 				slog.String("path", r.URL.Path),
 				slog.Int("status", status),
-				slog.Float64("duration_ms", Millis(time.Since(start))),
+				slog.Int64("duration_ms", Millis(time.Since(start))),
 				slog.Int("bytes", rec.bytes),
 				slog.String("remote_ip", remoteIP(r)),
 				slog.String("user_agent", r.UserAgent()),
@@ -71,9 +71,13 @@ func Wrap(log *slog.Logger, next http.Handler) http.Handler {
 	})
 }
 
-// Millis converts d to milliseconds rounded to 0.01.
-func Millis(d time.Duration) float64 {
-	return math.Round(float64(d)/float64(time.Millisecond)*100) / 100
+// Millis converts d to whole milliseconds (rounded).
+//
+// Always an integer on purpose: a float field would serialise 12.0 as 12, and
+// log stores that infer column types (OpenObserve, Elasticsearch, ...) then see
+// the same field as both int and float.
+func Millis(d time.Duration) int64 {
+	return int64(math.Round(float64(d) / float64(time.Millisecond)))
 }
 
 func remoteIP(r *http.Request) string {

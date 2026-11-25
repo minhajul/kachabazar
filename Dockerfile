@@ -14,6 +14,6 @@ RUN --mount=type=cache,target=/root/.cache/go-build \
 
 FROM gcr.io/distroless/static-debian13:nonroot
 COPY --from=build /out/kachabazar /kachabazar
-USER nonroot:nonroot
+USER 65532:65532
 EXPOSE 8080
 ENTRYPOINT ["/kachabazar"]

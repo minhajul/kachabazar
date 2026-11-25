@@ -1,4 +1,5 @@
-# Fluent Bit consumer: Kafka logs.raw (group openobserve-sink) -> OpenObserve stream "kachabazar".
+# Fluent Bit consumer: Kafka logs.raw (group openobserve-sink) -> OpenObserve.
+# Streams: "kachabazar" (app namespace) and "kubernetes" (everything else).
 apiVersion: v1
 kind: ConfigMap
 metadata:
@@ -54,10 +55,21 @@ data:
           remove:
             - error
             - key
+        # Route the app namespace to its own stream. Other workloads (etcd, CoreDNS,
+        # ...) use the same field names with different types (etcd's numeric
+        # trace_id vs our string trace_id), and mixed types in one stream break
+        # queries. Re-emitted records go through the filters above again (no-op).
+        - name: rewrite_tag
+          match: kafka.*
+          rule: $kubernetes['namespace_name'] ^kachabazar$ app.kachabazar false
+          emitter_name: route_kachabazar
+          emitter_storage.type: filesystem
+          emitter_mem_buf_limit: 32M
 
       outputs:
+        # namespace kachabazar
         - name: http
-          match: '*'
+          match: app.kachabazar
           host: openobserve.logging.svc.cluster.local
           port: 5080
           uri: /api/default/kachabazar/_json
@@ -68,6 +80,19 @@ data:
           http_passwd: ${ZO_ROOT_USER_PASSWORD}
           retry_limit: no_limits
           storage.total_limit_size: 1G
+        # everything else (kube-system, local-path-storage, ...)
+        - name: http
+          match: kafka.*
+          host: openobserve.logging.svc.cluster.local
+          port: 5080
+          uri: /api/default/kubernetes/_json
+          format: json
+          json_date_key: false               # keep the collector's original `_timestamp`
+          compress: gzip
+          http_user: ${ZO_ROOT_USER_EMAIL}
+          http_passwd: ${ZO_ROOT_USER_PASSWORD}
+          retry_limit: no_limits
+          storage.total_limit_size: 512M
 ---
 apiVersion: apps/v1
 kind: Deployment

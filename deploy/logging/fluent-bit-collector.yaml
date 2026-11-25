@@ -111,6 +111,11 @@ data:
           storage.total_limit_size: 512M
           rdkafka.client.id: fluent-bit-${NODE_NAME}
           rdkafka.compression.codec: lz4
+          # librdkafka fails queued messages for an "unknown" topic after 30s and
+          # for any undeliverable message after 5 min. Both failures are only logged
+          # by out_kafka, i.e. dropped. Keep waiting instead (topic Job, broker restarts).
+          rdkafka.topic.metadata.propagation.max.ms: 600000
+          rdkafka.message.timeout.ms: 0
           rdkafka.log.connection.close: false
 ---
 apiVersion: apps/v1

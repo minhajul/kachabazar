@@ -20,10 +20,10 @@ flowchart LR
   subgraph logging["namespace: logging"]
     FB["Fluent Bit DaemonSet<br/>cri + go multiline, kubernetes filter,<br/>filesystem buffer"]
     K[("Kafka 4.4, KRaft<br/>topic logs.raw, 6 partitions, 48h")]
-    C["Fluent Bit consumer<br/>group openobserve-sink"]
+    C["Fluent Bit consumer<br/>group openobserve-sink<br/>routes by namespace"]
     O2["OpenObserve, single node<br/>SQLite metadata, UI :5080"]
     S3[("RustFS<br/>bucket openobserve")]
-    FB --> K --> C -->|"HTTP /api/default/kachabazar/_json"| O2 -->|"S3, path-style"| S3
+    FB --> K --> C -->|"HTTP _json: streams kachabazar + kubernetes"| O2 -->|"S3, path-style"| S3
   end
   FILES --> FB
 ```
@@ -99,7 +99,16 @@ The pipeline then adds:
 - **Collector:** joins stack traces into one event, merges JSON fields to the top level (the raw
   `log` field is dropped once merged), adds `kubernetes.*` metadata, and keeps the original
   timestamp in `_timestamp`.
-- **Consumer:** unwraps the Kafka envelope and adds `kafka_partition` / `kafka_offset`.
+- **Consumer:** unwraps the Kafka envelope, adds `kafka_partition` / `kafka_offset`, and
+  routes by namespace:
+  - `kachabazar` namespace → stream **`kachabazar`**
+  - everything else (kube-system, …) → stream **`kubernetes`**
+
+  The split is deliberate. Unrelated workloads reuse field names with different types (etcd
+  logs a numeric `trace_id`, the app a string one). Mixing them in one stream makes
+  OpenObserve v1.2.0 fail searches over recent data with
+  `concatenate arrays of different data types (Int64, Utf8)`. The app keeps its own fields
+  type-stable for the same reason; for example, `duration_ms` is always an integer.
 
 OpenObserve flattens nested fields with `_`, so you query e.g. `kubernetes_container_name`
 and `kubernetes_namespace_name`.
@@ -203,7 +212,7 @@ curl -si -X POST localhost:18080/api/orders -H 'X-Trace-Id: lab-trace-001' \
 
 Run query 2 with `lab-trace-001`. You should see these lines, in time order:
 
-- gateway: `proxying request` and its access line
+- gateway: its access line (plus `proxying request` at `LOG_LEVEL=debug`)
 - orders: `order received`
 - inventory: the plain-text `stock reserved` line and its access line
 - payments: `payment captured`
@@ -274,7 +283,12 @@ SELECT count(*) AS events, count(DISTINCT seq) AS unique_seq, min(seq), max(seq)
 FROM "kachabazar" WHERE burst_id = '<burst_id>'
 ```
 
-`unique_seq` should equal N.
+`unique_seq` should equal N. `events` is N + 2, because the `chaos burst started` and
+`chaos burst finished` lines carry the `burst_id` too.
+
+In a verification run (N=20000, OpenObserve at 0 replicas for about a minute during the second
+burst), both bursts came back with `unique_seq` = 20000, `events` = 20002, and consumer lag back
+at 0.
 
 - **Why nothing is lost:** the consumer retries forever (`retry_limit: no_limits`), buffers on
   disk, and pauses its Kafka input when the buffer is full. The backlog waits in Kafka (48h
@@ -295,6 +309,17 @@ deploy/kind-config.yaml    kind cluster (bigger container log rotation for chaos
 deploy/app                 namespace kachabazar
 deploy/logging             namespace logging
 ```
+
+## Known limitations
+
+- **Kafka output delivery:** Fluent Bit's Kafka output acknowledges a chunk once librdkafka has
+  queued it, not once the broker confirms it.
+  - The collector sets `rdkafka.message.timeout.ms: 0` so queued messages wait out Kafka
+    outages and the topic-creation race instead of being dropped.
+  - Messages still queued in memory are lost if a collector pod is killed.
+- **Consumer buffer:** the consumer's filesystem buffer is an `emptyDir`. It survives container
+  restarts but not pod deletion. Kafka still holds the data, but offsets are already committed
+  for whatever sat in that buffer.
 
 ## Troubleshooting
 

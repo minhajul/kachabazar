@@ -65,7 +65,7 @@ func (g *gateway) getUser(w http.ResponseWriter, r *http.Request) {
 	raw := r.PathValue("id")
 	id, err := strconv.Atoi(raw)
 	if err != nil {
-		g.Log.WarnContext(ctx, "invalid user id", "user_id", raw)
+		g.Log.WarnContext(ctx, "invalid user id", "user_id_raw", raw)
 		httpx.Error(w, http.StatusBadRequest, "invalid_user_id", "user id must be numeric")
 		return
 	}

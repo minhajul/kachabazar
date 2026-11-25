@@ -23,6 +23,8 @@ spec:
       terminationGracePeriodSeconds: 20
       securityContext:
         runAsNonRoot: true
+        runAsUser: 65532          # distroless "nonroot"
+        runAsGroup: 65532
         seccompProfile:
           type: RuntimeDefault
       topologySpreadConstraints:
