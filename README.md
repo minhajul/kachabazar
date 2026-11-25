@@ -329,6 +329,14 @@ deploy/logging             namespace logging
   - librdkafka's in-memory queue is capped at 16 MiB. A longer backlog stays in Fluent Bit's
     filesystem buffer.
   - Messages still in that in-memory queue are lost if a collector pod is killed.
+- **No refunds when the caller disappears mid-payment:** payments can capture a charge just
+  before the request that triggered it is canceled, for example when a gateway pod shuts down.
+  - Orders then sees `context canceled`, logs `order failed` (`payments_unreachable`) and
+    releases the stock, so the customer is charged for a failed order.
+  - Follow such a trace with query 2: payments shows `payment captured` while orders shows
+    `order failed`.
+  - A real system would send an idempotency key with each charge and refund (or reconcile)
+    payments whose order never completed.
 - **Lab-grade transport and privileges:** Kafka, OpenObserve and RustFS talk plaintext HTTP
   or TCP inside the cluster with no TLS, and the collector runs as root (read-only root
   filesystem, all capabilities dropped) so it can read the root-owned container log files.
