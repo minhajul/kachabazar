@@ -40,20 +40,17 @@ spec:
       initContainers:
         # Block until the rustfs-create-bucket Job has created the bucket.
         - name: wait-for-bucket
-          image: peakcom/s5cmd:v2.3.0
+          image: peakcom/s5cmd   # tag: kustomization.yaml
           command: ["/bin/sh", "-c"]
           args:
             - |
               echo "waiting for s3://$BUCKET on $S3_ENDPOINT_URL ..."
               until /s5cmd ls 2>/dev/null | grep -q "s3://$BUCKET\$"; do sleep 3; done
               echo "bucket is ready"
+          envFrom:
+            - configMapRef:
+                name: s3-client          # BUCKET, S3_ENDPOINT_URL, AWS_REGION
           env:
-            - name: BUCKET
-              value: openobserve
-            - name: S3_ENDPOINT_URL
-              value: http://rustfs.logging.svc.cluster.local:9000
-            - name: AWS_REGION
-              value: us-east-1
             - name: AWS_ACCESS_KEY_ID
               valueFrom:
                 secretKeyRef: {name: rustfs-credentials, key: access-key}
@@ -72,14 +69,11 @@ spec:
               drop: [ALL]
       containers:
         - name: openobserve
-          image: public.ecr.aws/zinclabs/openobserve:v1.2.0
+          image: public.ecr.aws/zinclabs/openobserve   # tag: kustomization.yaml
+          envFrom:
+            - secretRef:
+                name: openobserve-root   # ZO_ROOT_USER_EMAIL, ZO_ROOT_USER_PASSWORD
           env:
-            - name: ZO_ROOT_USER_EMAIL
-              valueFrom:
-                secretKeyRef: {name: openobserve-root, key: ZO_ROOT_USER_EMAIL}
-            - name: ZO_ROOT_USER_PASSWORD
-              valueFrom:
-                secretKeyRef: {name: openobserve-root, key: ZO_ROOT_USER_PASSWORD}
             - name: ZO_HTTP_PORT
               value: "5080"
             # Local (single-node) mode: SQLite metadata + in-memory queue, no NATS/Postgres.

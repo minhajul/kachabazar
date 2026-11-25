@@ -42,12 +42,10 @@ data:
 
       filters:
         # {topic, partition, offset, error, key, payload:{...}} -> {...original record...}
-        - name: nest
-          match: '*'
-          operation: lift
-          nested_under: payload
+        # Strip the envelope first: lifting first would mix its `error`/`key` with
+        # the app's own fields of the same name, and `remove` would delete both.
         - name: modify
-          match: '*'
+          match: kafka.*
           rename:
             - topic kafka_topic
             - partition kafka_partition
@@ -55,10 +53,14 @@ data:
           remove:
             - error
             - key
+        - name: nest
+          match: kafka.*
+          operation: lift
+          nested_under: payload
         # Route the app namespace to its own stream. Other workloads (etcd, CoreDNS,
         # ...) use the same field names with different types (etcd's numeric
         # trace_id vs our string trace_id), and mixed types in one stream break
-        # queries. Re-emitted records go through the filters above again (no-op).
+        # queries. Re-emitted app.* records skip the kafka.* filters above.
         - name: rewrite_tag
           match: kafka.*
           rule: $kubernetes['namespace_name'] ^kachabazar$ app.kachabazar false
@@ -124,7 +126,7 @@ spec:
           type: RuntimeDefault
       containers:
         - name: fluent-bit
-          image: fluent/fluent-bit:5.2.1
+          image: fluent/fluent-bit   # tag: kustomization.yaml
           command: ["/fluent-bit/bin/fluent-bit", "-c", "/fluent-bit/etc/conf/fluent-bit.yaml"]
           envFrom:
             - secretRef:

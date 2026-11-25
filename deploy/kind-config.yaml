@@ -5,11 +5,11 @@ apiVersion: kind.x-k8s.io/v1alpha4
 name: kachabazar
 nodes:
   - role: control-plane
-    image: kindest/node:v1.37.0@sha256:a1ed56cfb0e7b93589bdf97c8cd566405a265939e3620fc4f5de89adff580ae5
+    image: &node kindest/node:v1.37.0@sha256:a1ed56cfb0e7b93589bdf97c8cd566405a265939e3620fc4f5de89adff580ae5
   - role: worker
-    image: kindest/node:v1.37.0@sha256:a1ed56cfb0e7b93589bdf97c8cd566405a265939e3620fc4f5de89adff580ae5
+    image: *node
   - role: worker
-    image: kindest/node:v1.37.0@sha256:a1ed56cfb0e7b93589bdf97c8cd566405a265939e3620fc4f5de89adff580ae5
+    image: *node
 kubeadmConfigPatches:
   # Bigger container log files: `make chaos` can write ~1M lines quickly, and the
   # default 10Mi rotation could rotate files away before Fluent Bit reads them.

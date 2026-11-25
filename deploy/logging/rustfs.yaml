@@ -44,7 +44,7 @@ spec:
           type: RuntimeDefault
       containers:
         - name: rustfs
-          image: rustfs/rustfs:1.0.6
+          image: rustfs/rustfs   # tag: kustomization.yaml
           env:
             - name: RUSTFS_VOLUMES
               value: /data
@@ -122,7 +122,7 @@ spec:
           type: RuntimeDefault
       containers:
         - name: s5cmd
-          image: peakcom/s5cmd:v2.3.0
+          image: peakcom/s5cmd   # tag: kustomization.yaml
           command: ["/bin/sh", "-c"]
           args:
             - |
@@ -135,13 +135,10 @@ spec:
                 /s5cmd mb "s3://$BUCKET"
               fi
               /s5cmd ls
+          envFrom:
+            - configMapRef:
+                name: s3-client          # BUCKET, S3_ENDPOINT_URL, AWS_REGION
           env:
-            - name: BUCKET
-              value: openobserve
-            - name: S3_ENDPOINT_URL      # custom endpoint => s5cmd uses path-style
-              value: http://rustfs.logging.svc.cluster.local:9000
-            - name: AWS_REGION
-              value: us-east-1
             - name: AWS_ACCESS_KEY_ID
               valueFrom:
                 secretKeyRef: {name: rustfs-credentials, key: access-key}

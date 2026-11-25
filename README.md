@@ -36,6 +36,8 @@ flowchart LR
 | Search, UI, alerts | `public.ecr.aws/zinclabs/openobserve:v1.2.0` | `ZO_LOCAL_MODE=true`, `ZO_LOCAL_MODE_STORAGE=s3` |
 | Object storage | `rustfs/rustfs:1.0.6` | single node, single volume |
 | Bucket job / init | `peakcom/s5cmd:v2.3.0` | ~12 MB S3 CLI |
+
+All third-party image tags are set once, in the `images:` block of `deploy/logging/kustomization.yaml`.
 | Cluster | kind v0.33.0, `kindest/node:v1.37.0` | 1 control-plane + 2 workers |
 
 Memory limits add up to about 3.5 GiB, and actual use is well below that. The stack runs
@@ -96,19 +98,27 @@ Every service:
 
 The pipeline then adds:
 
-- **Collector:** joins stack traces into one event, merges JSON fields to the top level (the raw
-  `log` field is dropped once merged), adds `kubernetes.*` metadata, and keeps the original
-  timestamp in `_timestamp`.
+- **Collector:**
+  - puts app stderr lines on their own tag, because the container runtime can interleave a
+    stdout line into the middle of a stderr stack trace
+  - joins stack traces into one event
+  - merges JSON fields to the top level (the raw `log` field is dropped once merged)
+  - adds `kubernetes.*` metadata
+  - keeps the original timestamp in `_timestamp`
 - **Consumer:** unwraps the Kafka envelope, adds `kafka_partition` / `kafka_offset`, and
   routes by namespace:
   - `kachabazar` namespace → stream **`kachabazar`**
   - everything else (kube-system, …) → stream **`kubernetes`**
 
-  The split is deliberate. Unrelated workloads reuse field names with different types (etcd
-  logs a numeric `trace_id`, the app a string one). Mixing them in one stream makes
-  OpenObserve v1.2.0 fail searches over recent data with
-  `concatenate arrays of different data types (Int64, Utf8)`. The app keeps its own fields
-  type-stable for the same reason; for example, `duration_ms` is always an integer.
+  Unrelated workloads reuse field names with different types: etcd logs a numeric
+  `trace_id`, the app a string one. Mixing them makes OpenObserve v1.2.0 fail searches over
+  recent data with `concatenate arrays of different data types (Int64, Utf8)`. Two layers
+  guard against this:
+  - The collector lifts JSON fields to the top level only for the `kachabazar` namespace.
+    Other workloads keep their JSON as a string in `log`, so the `kubernetes` stream holds
+    only `log` plus metadata.
+  - The app keeps every field type-stable: floats such as `duration_ms` always carry a
+    decimal point, as in `12.0`. A unit test checks that no field changes type.
 
 OpenObserve flattens nested fields with `_`, so you query e.g. `kubernetes_container_name`
 and `kubernetes_namespace_name`.
@@ -316,7 +326,9 @@ deploy/logging             namespace logging
   queued it, not once the broker confirms it.
   - The collector sets `rdkafka.message.timeout.ms: 0` so queued messages wait out Kafka
     outages and the topic-creation race instead of being dropped.
-  - Messages still queued in memory are lost if a collector pod is killed.
+  - librdkafka's in-memory queue is capped at 16 MiB. A longer backlog stays in Fluent Bit's
+    filesystem buffer.
+  - Messages still in that in-memory queue are lost if a collector pod is killed.
 - **Consumer buffer:** the consumer's filesystem buffer is an `emptyDir`. It survives container
   restarts but not pod deletion. Kafka still holds the data, but offsets are already committed
   for whatever sat in that buffer.

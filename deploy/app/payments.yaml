@@ -22,9 +22,7 @@ spec:
       enableServiceLinks: false
       terminationGracePeriodSeconds: 20
       securityContext:
-        runAsNonRoot: true
-        runAsUser: 65532          # distroless "nonroot"
-        runAsGroup: 65532
+        runAsNonRoot: true            # the image runs as numeric UID 65532
         seccompProfile:
           type: RuntimeDefault
       topologySpreadConstraints:
@@ -39,7 +37,7 @@ spec:
               app.kubernetes.io/component: payments
       containers:
         - name: payments
-          image: kachabazar:dev
+          image: kachabazar             # tag set in kustomization.yaml
           imagePullPolicy: IfNotPresent
           envFrom:
             - configMapRef:

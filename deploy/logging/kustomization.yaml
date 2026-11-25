@@ -10,3 +10,25 @@ resources:
   - kafka.yaml
   - fluent-bit-collector.yaml
   - fluent-bit-consumer.yaml
+
+# Every third-party image version, pinned in one place.
+images:
+  - name: apache/kafka
+    newTag: 4.4.0
+  - name: fluent/fluent-bit
+    newTag: 5.2.1
+  - name: public.ecr.aws/zinclabs/openobserve
+    newTag: v1.2.0
+  - name: rustfs/rustfs
+    newTag: 1.0.6
+  - name: peakcom/s5cmd
+    newTag: v2.3.0
+
+# S3 client settings shared by the bucket Job and OpenObserve's wait-for-bucket
+# init container (s5cmd uses path-style requests for a custom endpoint).
+configMapGenerator:
+  - name: s3-client
+    literals:
+      - BUCKET=openobserve
+      - S3_ENDPOINT_URL=http://rustfs.logging.svc.cluster.local:9000
+      - AWS_REGION=us-east-1

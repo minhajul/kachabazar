@@ -9,15 +9,19 @@ resources:
   - inventory.yaml
   - payments.yaml
 
-# Shared settings for all four services. Edit and re-apply to roll every pod,
-# or override one service: kubectl -n kachabazar set env deploy/payments ERROR_RATE=0.4
+# The four Deployment files are deliberately explicit and differ only in the
+# service name (plus gateway's SELF_LOAD_RPS); keep them in sync.
+
+images:
+  - name: kachabazar
+    newTag: dev             # built locally and loaded with `make load`
+
+# Tuning knobs shared by all four services (PORT and the *_URL settings use the
+# in-code defaults). Edit and re-apply to roll every pod, or override one service:
+#   kubectl -n kachabazar set env deploy/payments ERROR_RATE=0.4
 configMapGenerator:
   - name: kachabazar-config
     literals:
-      - PORT=8080
       - ERROR_RATE=0.05
       - LATENCY_MS=200
       - LOG_LEVEL=info
-      - ORDERS_URL=http://orders.kachabazar.svc.cluster.local:8080
-      - INVENTORY_URL=http://inventory.kachabazar.svc.cluster.local:8080
-      - PAYMENTS_URL=http://payments.kachabazar.svc.cluster.local:8080
