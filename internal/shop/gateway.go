@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"kachabazar/internal/config"
 	"kachabazar/internal/fault"
 	"kachabazar/internal/httpx"
 	"kachabazar/internal/trace"
@@ -19,12 +20,21 @@ import (
 // MaxChaosLines caps POST /chaos?n=...
 const MaxChaosLines = 1_000_000
 
+// maxConcurrentBursts bounds how many /chaos bursts one gateway pod runs at once,
+// so a loop of POSTs cannot pile up goroutines and fill the node's disk.
+const maxConcurrentBursts = 2
+
 // maxUserID: users 1..maxUserID exist; higher IDs return 404.
 const maxUserID = 1000
 
-type gateway struct{ Deps }
+type gateway struct {
+	Deps
+	bursts chan struct{} // semaphore: one slot per running chaos burst
+}
 
-func newGateway(d Deps) *gateway { return &gateway{Deps: d} }
+func newGateway(d Deps) *gateway {
+	return &gateway{Deps: d, bursts: make(chan struct{}, maxConcurrentBursts)}
+}
 
 func (g *gateway) routes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/orders", g.createOrder)
@@ -109,9 +119,24 @@ func (g *gateway) chaos(w http.ResponseWriter, r *http.Request) {
 		g.Log.WarnContext(ctx, "chaos burst capped", "requested", n, "cap", MaxChaosLines)
 		n = MaxChaosLines
 	}
-	var rps float64
+	var rps float64 // 0 = as fast as possible
 	if raw := r.URL.Query().Get("rps"); raw != "" {
-		rps, _ = strconv.ParseFloat(raw, 64)
+		v, err := strconv.ParseFloat(raw, 64)
+		if err != nil || !config.ValidRPS(v) {
+			httpx.Error(w, http.StatusBadRequest, "invalid_rps",
+				fmt.Sprintf("rps must be a number between %g and %d", config.MinRPS, config.MaxRPS))
+			return
+		}
+		rps = v
+	}
+
+	select {
+	case g.bursts <- struct{}{}:
+	default:
+		g.Log.WarnContext(ctx, "chaos burst rejected", "reason", "too_many_bursts", "limit", maxConcurrentBursts)
+		httpx.Error(w, http.StatusTooManyRequests, "too_many_bursts",
+			fmt.Sprintf("at most %d bursts may run at once; retry when one finishes", maxConcurrentBursts))
+		return
 	}
 
 	burstID := "burst-" + trace.NewID()[:12]
@@ -121,7 +146,10 @@ func (g *gateway) chaos(w http.ResponseWriter, r *http.Request) {
 	httpx.WriteJSON(w, http.StatusAccepted, map[string]any{"burst_id": burstID, "lines": n})
 }
 
+// emitBurst writes the burst and frees its slot in g.bursts. rps must be 0 or
+// config.ValidRPS (so the ticker interval is always positive).
 func (g *gateway) emitBurst(ctx context.Context, burstID string, n int, rps float64) {
+	defer func() { <-g.bursts }()
 	start := time.Now()
 	var tick *time.Ticker
 	if rps > 0 {
@@ -200,8 +228,8 @@ func totalWeight(mix []loadAction) int {
 	return t
 }
 
-// RunSelfLoad sends rps (> 0) requests per second to baseURL (normally this
-// gateway's own port) until ctx is cancelled. Requests carry no X-Trace-Id, so
+// RunSelfLoad sends rps requests per second (config.ValidRPS) to baseURL
+// (normally this gateway's own port) until ctx is cancelled. Requests carry no X-Trace-Id, so
 // the gateway mints a new trace for each one, exactly like external traffic.
 func RunSelfLoad(ctx context.Context, d Deps, baseURL string, rps float64) {
 	total := totalWeight(loadMix)

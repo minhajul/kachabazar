@@ -4,6 +4,7 @@ package config
 import (
 	"fmt"
 	"log/slog"
+	"math"
 	"strconv"
 	"strings"
 	"time"
@@ -18,6 +19,17 @@ const (
 	Inventory = "inventory"
 	Payments  = "payments"
 )
+
+// Bounds for request rates (SELF_LOAD_RPS, /chaos?rps=). They keep the derived
+// ticker interval between 1µs and 100s: time.NewTicker panics on intervals <= 0,
+// and a huge or tiny rate would round to, or overflow into, exactly that.
+const (
+	MinRPS = 0.01
+	MaxRPS = 1_000_000
+)
+
+// ValidRPS reports whether r is a usable positive request rate.
+func ValidRPS(r float64) bool { return r >= MinRPS && r <= MaxRPS }
 
 // Config is the fully-resolved runtime configuration.
 type Config struct {
@@ -49,7 +61,7 @@ func Load(getenv func(string) string) (Config, []string, error) {
 			return def
 		}
 		v, err := strconv.ParseFloat(raw, 64)
-		if err != nil || v < 0 {
+		if err != nil || v < 0 || math.IsNaN(v) || math.IsInf(v, 0) {
 			warns = append(warns, fmt.Sprintf("invalid %s=%q, using %v", k, raw, def))
 			return def
 		}
@@ -78,8 +90,18 @@ func Load(getenv func(string) string) (Config, []string, error) {
 		warns = append(warns, fmt.Sprintf("ERROR_RATE %v > 1, clamping to 1", c.ErrorRate))
 		c.ErrorRate = 1
 	}
-	c.Latency = time.Duration(num("LATENCY_MS", 200) * float64(time.Millisecond))
+	latMS := num("LATENCY_MS", 200)
+	if latMS > 60_000 {
+		warns = append(warns, fmt.Sprintf("LATENCY_MS %v > 60000, clamping to 60000", latMS))
+		latMS = 60_000
+	}
+	c.Latency = time.Duration(latMS * float64(time.Millisecond))
 	c.SelfLoadRPS = num("SELF_LOAD_RPS", 5)
+	if c.SelfLoadRPS != 0 && !ValidRPS(c.SelfLoadRPS) {
+		warns = append(warns, fmt.Sprintf("SELF_LOAD_RPS %v outside [%g, %d] (or 0 = off), using 5",
+			c.SelfLoadRPS, MinRPS, MaxRPS))
+		c.SelfLoadRPS = 5
+	}
 
 	lvl, err := logx.ParseLevel(getenv("LOG_LEVEL"))
 	if err != nil {

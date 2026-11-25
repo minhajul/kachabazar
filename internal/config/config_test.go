@@ -51,6 +51,31 @@ func TestLoad(t *testing.T) {
 			},
 		},
 		{
+			name: "rates and latency out of range fall back",
+			env: map[string]string{"SERVICE": "gateway", "SELF_LOAD_RPS": "2e9", "LATENCY_MS": "1e15",
+				"ERROR_RATE": "NaN"},
+			wantWarns: 3,
+			check: func(t *testing.T, c Config) {
+				if c.SelfLoadRPS != 5 || c.Latency != time.Minute || c.ErrorRate != 0.05 {
+					t.Errorf("fallbacks not applied: %+v", c)
+				}
+			},
+		},
+		{
+			name: "self-load off",
+			env:  map[string]string{"SERVICE": "gateway", "SELF_LOAD_RPS": "0"},
+			check: func(t *testing.T, c Config) {
+				if c.SelfLoadRPS != 0 {
+					t.Errorf("SelfLoadRPS = %v, want 0", c.SelfLoadRPS)
+				}
+			},
+		},
+		{
+			name:      "self-load below minimum",
+			env:       map[string]string{"SERVICE": "gateway", "SELF_LOAD_RPS": "0.0001"},
+			wantWarns: 1,
+		},
+		{
 			name:      "error rate clamped",
 			env:       map[string]string{"SERVICE": "orders", "ERROR_RATE": "3"},
 			wantWarns: 1,

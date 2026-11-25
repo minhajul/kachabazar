@@ -2,6 +2,7 @@ package shop
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -314,6 +315,71 @@ func TestJSONFieldTypesAreStable(t *testing.T) {
 	}
 	if seen["duration_ms"] != "float" {
 		t.Errorf("duration_ms should be a float, got %q", seen["duration_ms"])
+	}
+}
+
+func TestChaosParameters(t *testing.T) {
+	tests := []struct {
+		query string
+		want  int
+	}{
+		{"", http.StatusAccepted},
+		{"?n=5", http.StatusAccepted},
+		{"?n=5&rps=100", http.StatusAccepted},
+		{"?n=5&rps=1000000", http.StatusAccepted},
+		{"?n=0", http.StatusBadRequest},
+		{"?n=-3", http.StatusBadRequest},
+		{"?n=abc", http.StatusBadRequest},
+		// These used to reach time.NewTicker with a non-positive interval and
+		// crash the whole process from the burst goroutine.
+		{"?n=5&rps=1e10", http.StatusBadRequest},
+		{"?n=5&rps=Inf", http.StatusBadRequest},
+		{"?n=5&rps=NaN", http.StatusBadRequest},
+		{"?n=5&rps=1e-12", http.StatusBadRequest},
+		{"?n=5&rps=-1", http.StatusBadRequest},
+		{"?n=5&rps=fast", http.StatusBadRequest},
+	}
+	for _, tt := range tests {
+		t.Run(tt.query, func(t *testing.T) {
+			h, _ := newService(t, config.Config{Service: config.Gateway}, 0, io.Discard)
+			rr := httptest.NewRecorder()
+			h.ServeHTTP(rr, httptest.NewRequest(http.MethodPost, "/chaos"+tt.query, nil))
+			if rr.Code != tt.want {
+				t.Errorf("POST /chaos%s = %d, want %d (%s)", tt.query, rr.Code, tt.want, rr.Body)
+			}
+		})
+	}
+}
+
+func TestChaosConcurrencyLimit(t *testing.T) {
+	h, logs := newService(t, config.Config{Service: config.Gateway}, 0, io.Discard)
+	post := func(q string) int {
+		rr := httptest.NewRecorder()
+		h.ServeHTTP(rr, httptest.NewRequest(http.MethodPost, "/chaos"+q, nil))
+		return rr.Code
+	}
+	// Slow bursts (1 line/s) hold their slots for the rest of the test.
+	for i := range maxConcurrentBursts {
+		if got := post("?n=1000&rps=1"); got != http.StatusAccepted {
+			t.Fatalf("burst %d: status %d, want 202", i+1, got)
+		}
+	}
+	if got := post("?n=5"); got != http.StatusTooManyRequests {
+		t.Fatalf("burst over the limit: status %d, want 429", got)
+	}
+	if !strings.Contains(logs.String(), `"reason":"too_many_bursts"`) {
+		t.Errorf("rejection not logged:\n%s", logs)
+	}
+}
+
+func TestChaosSlotFreedWhenBurstEnds(t *testing.T) {
+	g := newGateway(Deps{Log: logx.New(io.Discard, "gateway", slog.LevelInfo, logx.JSON), Fault: fault.New(0, 0, 1)})
+	for range 3 * maxConcurrentBursts { // more bursts than slots, run one after another
+		g.bursts <- struct{}{}
+		g.emitBurst(context.Background(), "b", 3, 0)
+	}
+	if len(g.bursts) != 0 {
+		t.Errorf("%d burst slots still held after all bursts finished", len(g.bursts))
 	}
 }
 

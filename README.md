@@ -70,7 +70,7 @@ Other targets:
 
 | Target | Does |
 |---|---|
-| `make chaos N=50000` | `POST /chaos?n=N` on the gateway: N log lines tagged with `burst_id` and `seq` (cap 1,000,000) |
+| `make chaos N=50000` | `POST /chaos?n=N` on the gateway: N log lines tagged with `burst_id` and `seq` (cap 1,000,000 lines, at most 2 bursts per pod at once; extra requests get 429) |
 | `make logs` | tail all app pods |
 | `make lag` | Kafka consumer-group lag for `openobserve-sink` |
 | `make test` | gofmt check, `go vet`, unit tests |
@@ -345,3 +345,6 @@ deploy/logging             namespace logging
 - **Huge chaos bursts.** `N` in the hundreds of thousands writes faster than the kubelet rotates
   files. The kind config raises `containerLogMaxSize` to 50Mi to keep up. Past that, add
   `rps` to throttle a burst: `curl -X POST 'localhost:18080/chaos?n=500000&rps=5000'`.
+  `rps` must be between 0.01 and 1,000,000.
+- **`make chaos` returns 429.** Each gateway pod runs at most 2 bursts at a time. Wait for one
+  to finish (its `chaos burst finished` line), then retry.

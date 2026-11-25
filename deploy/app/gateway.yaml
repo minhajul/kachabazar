@@ -54,6 +54,11 @@ spec:
           ports:
             - name: http
               containerPort: 8080
+          lifecycle:
+            # Keep serving while the endpoint removal propagates to kube-proxy;
+            # SIGTERM (and the app's graceful Shutdown) only follows the sleep.
+            preStop:
+              sleep: {seconds: 5}
           readinessProbe:
             httpGet: {path: /healthz, port: http}
             periodSeconds: 5
