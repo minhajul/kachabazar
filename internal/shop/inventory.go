@@ -8,10 +8,9 @@ import (
 )
 
 const (
-	initialStock   = 200
-	restockBelow   = 20
-	restockAmount  = 150
-	outOfStockHint = 0 // what we claim is left when a random stock-out is injected
+	initialStock  = 200
+	restockBelow  = 20
+	restockAmount = 150
 )
 
 // inventory keeps per-pod, in-memory stock. It logs in PLAIN TEXT (see logx.Text).
@@ -44,41 +43,55 @@ func (inv *inventory) reserve(w http.ResponseWriter, r *http.Request) {
 	}
 	inv.Fault.Sleep(ctx)
 
-	inv.mu.Lock()
-	left, known := inv.stock[in.SKU]
-	if !known {
-		inv.mu.Unlock()
+	res := inv.take(in.SKU, in.Qty)
+	switch {
+	case !res.known:
 		inv.Log.WarnContext(ctx, "unknown sku", "order_id", in.OrderID, "sku", in.SKU, "qty", in.Qty)
 		httpx.Error(w, http.StatusNotFound, "unknown_sku", "no such sku")
 		return
-	}
-	// A random "stock-out" (ERROR_RATE) models a race with another warehouse.
-	if inv.Fault.Fail() || left < in.Qty {
-		inv.mu.Unlock()
-		available := left
-		if available >= in.Qty {
-			available = outOfStockHint
-		}
+	case !res.ok:
 		inv.Log.WarnContext(ctx, "out of stock", "order_id", in.OrderID, "sku", in.SKU,
-			"qty", in.Qty, "available", available)
+			"qty", in.Qty, "available", res.available)
 		httpx.Error(w, http.StatusConflict, "out_of_stock", "not enough stock")
 		return
 	}
-	left -= in.Qty
-	restocked := false
-	if left < restockBelow {
-		left += restockAmount
-		restocked = true
-	}
-	inv.stock[in.SKU] = left
-	inv.mu.Unlock()
 
 	inv.Log.InfoContext(ctx, "stock reserved", "order_id", in.OrderID, "sku", in.SKU,
-		"qty", in.Qty, "remaining", left)
-	if restocked {
-		inv.Log.InfoContext(ctx, "restocked from warehouse", "sku", in.SKU, "added", restockAmount, "remaining", left)
+		"qty", in.Qty, "remaining", res.available)
+	if res.restocked {
+		inv.Log.InfoContext(ctx, "restocked from warehouse", "sku", in.SKU, "added", restockAmount, "remaining", res.available)
 	}
 	httpx.WriteJSON(w, http.StatusOK, map[string]any{"order_id": in.OrderID, "sku": in.SKU, "reserved": in.Qty})
+}
+
+type takeResult struct {
+	known, ok, restocked bool
+	available            int // stock after the reservation, or what we report on a stock-out
+}
+
+// take reserves qty of sku. A random stock-out (ERROR_RATE) models a race with
+// another warehouse and reports 0 available.
+func (inv *inventory) take(sku string, qty int) takeResult {
+	inv.mu.Lock()
+	defer inv.mu.Unlock()
+	left, known := inv.stock[sku]
+	switch {
+	case !known:
+		return takeResult{}
+	case left < qty:
+		return takeResult{known: true, available: left}
+	case inv.Fault.Fail():
+		return takeResult{known: true, available: 0}
+	}
+	left -= qty
+	res := takeResult{known: true, ok: true}
+	if left < restockBelow {
+		left += restockAmount
+		res.restocked = true
+	}
+	inv.stock[sku] = left
+	res.available = left
+	return res
 }
 
 func (inv *inventory) getStock(w http.ResponseWriter, r *http.Request) {

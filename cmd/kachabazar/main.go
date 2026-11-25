@@ -34,11 +34,7 @@ func run() error {
 		return err
 	}
 
-	format := logx.JSON
-	if cfg.Service == config.Inventory {
-		format = logx.Text // inventory logs plain text on purpose
-	}
-	log := logx.New(os.Stdout, cfg.Service, cfg.LogLevel, format)
+	log := logx.New(os.Stdout, cfg.Service, cfg.LogLevel, shop.LogFormat(cfg.Service))
 	for _, w := range warns {
 		log.Warn("config warning", "detail", w)
 	}

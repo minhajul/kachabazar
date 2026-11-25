@@ -3,6 +3,7 @@ package fault
 
 import (
 	"context"
+	"math"
 	"math/rand/v2"
 	"sync"
 	"time"
@@ -27,16 +28,16 @@ func New(rate float64, latency time.Duration, seed uint64) *Injector {
 		seed = rand.Uint64()
 	}
 	return &Injector{
-		rate:    ClampRate(rate),
+		rate:    clampRate(rate),
 		latency: max(latency, 0),
 		rnd:     rand.New(rand.NewPCG(seed, seed^0x9e3779b97f4a7c15)),
 	}
 }
 
-// ClampRate keeps a probability inside [0, 1].
-func ClampRate(r float64) float64 {
+// clampRate keeps a probability inside [0, 1].
+func clampRate(r float64) float64 {
 	switch {
-	case r != r || r < 0: // NaN or negative
+	case math.IsNaN(r) || r < 0:
 		return 0
 	case r > 1:
 		return 1
@@ -51,17 +52,8 @@ func (i *Injector) Rate() float64 { return i.rate }
 // Fail reports whether this operation should fail, with probability Rate().
 func (i *Injector) Fail() bool { return i.Chance(i.rate) }
 
-// Chance reports true with probability p.
-func (i *Injector) Chance(p float64) bool {
-	p = ClampRate(p)
-	if p == 0 {
-		return false
-	}
-	if p == 1 {
-		return true
-	}
-	return i.Float64() < p
-}
+// Chance reports true with probability p (p <= 0 never, p >= 1 always).
+func (i *Injector) Chance(p float64) bool { return i.Float64() < p }
 
 // Float64 returns a pseudo-random number in [0, 1).
 func (i *Injector) Float64() float64 {
@@ -69,6 +61,10 @@ func (i *Injector) Float64() float64 {
 	defer i.mu.Unlock()
 	return i.rnd.Float64()
 }
+
+// Pick returns a random element of xs (which must be non-empty).
+// A function rather than a method: Go methods cannot have type parameters.
+func Pick[T any](i *Injector, xs []T) T { return xs[i.IntN(len(xs))] }
 
 // IntN returns a pseudo-random number in [0, n). n must be > 0.
 func (i *Injector) IntN(n int) int {

@@ -9,9 +9,9 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
-	"sync/atomic"
 	"time"
 
+	"kachabazar/internal/fault"
 	"kachabazar/internal/httpx"
 	"kachabazar/internal/trace"
 )
@@ -19,10 +19,10 @@ import (
 // MaxChaosLines caps POST /chaos?n=...
 const MaxChaosLines = 1_000_000
 
-type gateway struct {
-	Deps
-	cacheHits atomic.Int64
-}
+// maxUserID: users 1..maxUserID exist; higher IDs return 404.
+const maxUserID = 1000
+
+type gateway struct{ Deps }
 
 func newGateway(d Deps) *gateway { return &gateway{Deps: d} }
 
@@ -38,7 +38,7 @@ func (g *gateway) createOrder(w http.ResponseWriter, r *http.Request) {
 	target := g.Cfg.OrdersURL + "/orders"
 	g.Log.DebugContext(ctx, "proxying request", "target", "orders", "url", target)
 
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, target, http.MaxBytesReader(w, r.Body, 64<<10))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, target, http.MaxBytesReader(w, r.Body, httpx.MaxBodyBytes))
 	if err != nil {
 		httpx.Error(w, http.StatusInternalServerError, "internal", err.Error())
 		return
@@ -79,12 +79,9 @@ func (g *gateway) getUser(w http.ResponseWriter, r *http.Request) {
 
 	g.Fault.Sleep(ctx)
 	hit := g.Fault.Chance(0.7)
-	if hit {
-		g.cacheHits.Add(1)
-	}
 	g.Log.DebugContext(ctx, "cache lookup", "cache", "users", "key", "user:"+raw, "hit", hit)
 
-	if id <= 0 || id > 1000 {
+	if id <= 0 || id > maxUserID {
 		httpx.Error(w, http.StatusNotFound, "user_not_found", "no such user")
 		return
 	}
@@ -135,10 +132,9 @@ func (g *gateway) emitBurst(ctx context.Context, burstID string, n int, rps floa
 		if tick != nil {
 			<-tick.C
 		}
-		sku := skus[g.Fault.IntN(len(skus))]
 		attrs := []slog.Attr{
 			slog.String("burst_id", burstID), slog.Int("seq", seq), slog.Int("of", n),
-			slog.String("sku", sku), slog.Int("user_id", 1+g.Fault.IntN(1000)),
+			slog.String("sku", fault.Pick(g.Fault, skus)), slog.Int("user_id", 1+g.Fault.IntN(maxUserID)),
 		}
 		// Only INFO/WARN/ERROR so LOG_LEVEL=info never drops burst lines.
 		switch p := g.Fault.Float64(); {
@@ -160,27 +156,27 @@ func (g *gateway) emitBurst(ctx context.Context, burstID string, n int, rps floa
 type loadAction struct {
 	name   string
 	weight int
-	build  func(g *gateway) (method, path, body string)
+	build  func(f *fault.Injector) (method, path, body string)
 }
 
 var loadMix = []loadAction{
-	{"order", 55, func(g *gateway) (string, string, string) {
+	{"order", 55, func(f *fault.Injector) (string, string, string) {
 		return http.MethodPost, "/api/orders", fmt.Sprintf(`{"user_id":%d,"sku":%q,"qty":%d}`,
-			1+g.Fault.IntN(1000), skus[g.Fault.IntN(len(skus))], 1+g.Fault.IntN(5))
+			1+f.IntN(maxUserID), fault.Pick(f, skus), 1+f.IntN(5))
 	}},
-	{"bad_order", 5, func(g *gateway) (string, string, string) {
-		if g.Fault.Chance(0.5) {
+	{"bad_order", 5, func(f *fault.Injector) (string, string, string) {
+		if f.Chance(0.5) {
 			return http.MethodPost, "/api/orders", `{"user_id":7,"sku":"sku-durian","qty":1}`
 		}
 		return http.MethodPost, "/api/orders", `{"user_id":7,"sku":"sku-rice","qty":0}`
 	}},
-	{"user", 33, func(g *gateway) (string, string, string) {
-		return http.MethodGet, fmt.Sprintf("/api/users/%d", 1+g.Fault.IntN(1000)), ""
+	{"user", 33, func(f *fault.Injector) (string, string, string) {
+		return http.MethodGet, fmt.Sprintf("/api/users/%d", 1+f.IntN(maxUserID)), ""
 	}},
-	{"missing_user", 5, func(g *gateway) (string, string, string) {
-		return http.MethodGet, fmt.Sprintf("/api/users/%d", 1001+g.Fault.IntN(5000)), ""
+	{"missing_user", 5, func(f *fault.Injector) (string, string, string) {
+		return http.MethodGet, fmt.Sprintf("/api/users/%d", maxUserID+1+f.IntN(5000)), ""
 	}},
-	{"not_found", 2, func(g *gateway) (string, string, string) {
+	{"not_found", 2, func(*fault.Injector) (string, string, string) {
 		return http.MethodGet, "/api/cart", ""
 	}},
 }
@@ -204,26 +200,21 @@ func totalWeight(mix []loadAction) int {
 	return t
 }
 
-// RunSelfLoad sends rps requests per second to baseURL (normally this gateway's
-// own port) until ctx is cancelled. Requests carry no X-Trace-Id, so the gateway
-// mints a new trace for each one, exactly like external traffic.
+// RunSelfLoad sends rps (> 0) requests per second to baseURL (normally this
+// gateway's own port) until ctx is cancelled. Requests carry no X-Trace-Id, so
+// the gateway mints a new trace for each one, exactly like external traffic.
 func RunSelfLoad(ctx context.Context, d Deps, baseURL string, rps float64) {
-	if rps <= 0 {
-		return
-	}
-	g := newGateway(d)
-	baseURL = strings.TrimRight(baseURL, "/")
 	total := totalWeight(loadMix)
 	sem := make(chan struct{}, 32)
 	tick := time.NewTicker(time.Duration(float64(time.Second) / rps))
 	defer tick.Stop()
-	g.Log.Info("self-load started", "rps", rps, "target", baseURL)
+	d.Log.Info("self-load started", "rps", rps, "target", baseURL)
 
 	var dropped int64
 	for {
 		select {
 		case <-ctx.Done():
-			g.Log.Info("self-load stopped", "dropped", dropped)
+			d.Log.Info("self-load stopped", "dropped", dropped)
 			return
 		case <-tick.C:
 		}
@@ -233,8 +224,8 @@ func RunSelfLoad(ctx context.Context, d Deps, baseURL string, rps float64) {
 			dropped++
 			continue
 		}
-		a := pickWeighted(loadMix, g.Fault.IntN(total))
-		method, path, body := a.build(g)
+		a := pickWeighted(loadMix, d.Fault.IntN(total))
+		method, path, body := a.build(d.Fault)
 		go func() {
 			defer func() { <-sem }()
 			var rd io.Reader
@@ -249,10 +240,10 @@ func RunSelfLoad(ctx context.Context, d Deps, baseURL string, rps float64) {
 			if body != "" {
 				req.Header.Set("Content-Type", "application/json")
 			}
-			resp, err := g.Client.Do(req)
+			resp, err := d.Client.Do(req)
 			if err != nil {
 				if !errors.Is(err, context.Canceled) {
-					g.Log.Warn("self-load request failed", "action", a.name, "error", err.Error())
+					d.Log.Warn("self-load request failed", "action", a.name, "error", err.Error())
 				}
 				return
 			}

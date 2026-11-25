@@ -1,7 +1,6 @@
 package shop
 
 import (
-	"errors"
 	"log/slog"
 	"net/http"
 
@@ -70,7 +69,7 @@ func (o *orders) create(w http.ResponseWriter, r *http.Request) {
 
 	// 1) Reserve stock.
 	reserveURL := o.Cfg.InventoryURL + "/reserve"
-	status, err := postJSON(ctx, o.Client, "inventory", reserveURL,
+	status, err := postJSON(ctx, o.Client, reserveURL,
 		reserveRequest{OrderID: orderID, SKU: in.SKU, Qty: in.Qty}, nil)
 	if err != nil {
 		o.downstreamFailed(w, r, log, "inventory", reserveURL, err)
@@ -95,7 +94,7 @@ func (o *orders) create(w http.ResponseWriter, r *http.Request) {
 	amount := roundMoney(catalog[in.SKU] * float64(in.Qty))
 	chargeURL := o.Cfg.PaymentsURL + "/charge"
 	var cr chargeResponse
-	status, err = postJSON(ctx, o.Client, "payments", chargeURL,
+	status, err = postJSON(ctx, o.Client, chargeURL,
 		chargeRequest{OrderID: orderID, UserID: in.UserID, Amount: amount, Currency: currency}, &cr)
 	if err != nil {
 		o.downstreamFailed(w, r, log, "payments", chargeURL, err)
@@ -124,10 +123,6 @@ func (o *orders) create(w http.ResponseWriter, r *http.Request) {
 // downstreamFailed handles a network-level failure (no HTTP response at all).
 func (o *orders) downstreamFailed(w http.ResponseWriter, r *http.Request, log *slog.Logger, target, url string, err error) {
 	ctx := r.Context()
-	var ne *errNetwork
-	if errors.As(err, &ne) {
-		err = ne.err
-	}
 	log.ErrorContext(ctx, "downstream call failed", "target", target, "url", url, "error", err.Error())
 	log.ErrorContext(ctx, "order failed", "reason", target+"_unreachable")
 	httpx.Error(w, http.StatusBadGateway, "order_failed", target+" unreachable")

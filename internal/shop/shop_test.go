@@ -3,6 +3,8 @@ package shop
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
+	"io"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -42,29 +44,32 @@ type stack struct {
 	stderr  *syncBuffer            // payments' stack traces
 }
 
+// newService builds one service's handler wired exactly like main does,
+// logging (at debug) into a buffer. stderr receives payments' stack traces.
+func newService(t *testing.T, cfg config.Config, rate float64, stderr io.Writer) (http.Handler, *syncBuffer) {
+	t.Helper()
+	buf := &syncBuffer{}
+	h, err := Handler(Deps{
+		Cfg:    cfg,
+		Log:    logx.New(buf, cfg.Service, slog.LevelDebug, LogFormat(cfg.Service)),
+		Client: httpx.NewClient(0),
+		Fault:  fault.New(rate, 0, 1),
+		Stderr: stderr,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return h, buf
+}
+
 // startStack wires four in-process services together. rates sets ERROR_RATE per service.
 func startStack(t *testing.T, rates map[string]float64) *stack {
 	t.Helper()
 	s := &stack{logs: map[string]*syncBuffer{}, stderr: &syncBuffer{}}
-	client := httpx.NewClient(0)
 	start := func(svc string, cfg config.Config) *httptest.Server {
-		buf := &syncBuffer{}
-		s.logs[svc] = buf
-		format := logx.JSON
-		if svc == config.Inventory {
-			format = logx.Text
-		}
 		cfg.Service = svc
-		h, err := Handler(Deps{
-			Cfg:    cfg,
-			Log:    logx.New(buf, svc, slog.LevelDebug, format),
-			Client: client,
-			Fault:  fault.New(rates[svc], 0, 1),
-			Stderr: s.stderr,
-		})
-		if err != nil {
-			t.Fatal(err)
-		}
+		h, buf := newService(t, cfg, rates[svc], s.stderr)
+		s.logs[svc] = buf
 		srv := httptest.NewServer(h)
 		t.Cleanup(srv.Close)
 		return srv
@@ -153,13 +158,8 @@ func TestOrderOutcomes(t *testing.T) {
 }
 
 func TestDownstreamNetworkFailureIsLogged(t *testing.T) {
-	var buf syncBuffer
-	h, _ := Handler(Deps{
-		Cfg:    config.Config{Service: config.Orders, InventoryURL: "http://127.0.0.1:1", PaymentsURL: "http://127.0.0.1:1"},
-		Log:    logx.New(&buf, "orders", slog.LevelInfo, logx.JSON),
-		Client: httpx.NewClient(0),
-		Fault:  fault.New(0, 0, 1),
-	})
+	h, buf := newService(t, config.Config{Service: config.Orders,
+		InventoryURL: "http://127.0.0.1:1", PaymentsURL: "http://127.0.0.1:1"}, 0, io.Discard)
 	rr := httptest.NewRecorder()
 	h.ServeHTTP(rr, httptest.NewRequest(http.MethodPost, "/orders", strings.NewReader(`{"sku":"sku-rice","qty":1}`)))
 	if rr.Code != http.StatusBadGateway {
@@ -262,6 +262,58 @@ func TestPaymentsCrashWritesStackToStderr(t *testing.T) {
 		if !strings.Contains(s.logs["payments"].String(), want) {
 			t.Errorf("payments logs lack %s", want)
 		}
+	}
+}
+
+// TestJSONFieldTypesAreStable drives mixed traffic and checks that every JSON
+// field keeps a single type across all lines. Log stores infer column types,
+// so an int/float/string flip (e.g. duration_ms 12 vs 12.5) breaks queries.
+func TestJSONFieldTypesAreStable(t *testing.T) {
+	s := startStack(t, map[string]float64{"payments": 0.5, "inventory": 0.2, "gateway": 0.2})
+	for i := range 40 {
+		s.order(t, "", fmt.Sprintf(`{"user_id":%d,"sku":%q,"qty":%d}`, i, skus[i%len(skus)], 1+i%3))
+		resp, err := http.Get(s.gateway.URL + fmt.Sprintf("/api/users/%d", i*40))
+		if err == nil {
+			resp.Body.Close()
+		}
+	}
+	s.order(t, "", `{"sku":"sku-rice","qty":0}`)
+	s.order(t, "", `not json`)
+
+	kind := func(v any) string {
+		switch v := v.(type) {
+		case json.Number:
+			if strings.ContainsAny(v.String(), ".eE") {
+				return "float"
+			}
+			return "int"
+		case string:
+			return "string"
+		case bool:
+			return "bool"
+		default:
+			return fmt.Sprintf("%T", v)
+		}
+	}
+	seen := map[string]string{}
+	for _, svc := range []string{"gateway", "orders", "payments"} {
+		for _, line := range strings.Split(strings.TrimSpace(s.logs[svc].String()), "\n") {
+			dec := json.NewDecoder(strings.NewReader(line))
+			dec.UseNumber()
+			var m map[string]any
+			if err := dec.Decode(&m); err != nil {
+				t.Fatalf("%s: bad JSON line %q", svc, line)
+			}
+			for k, v := range m {
+				if prev, ok := seen[k]; ok && prev != kind(v) {
+					t.Errorf("field %q is %s in one line and %s in another (%s: %s)", k, prev, kind(v), svc, line)
+				}
+				seen[k] = kind(v)
+			}
+		}
+	}
+	if seen["duration_ms"] != "float" {
+		t.Errorf("duration_ms should be a float, got %q", seen["duration_ms"])
 	}
 }
 

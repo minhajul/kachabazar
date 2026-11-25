@@ -11,9 +11,12 @@ package logx
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"io"
 	"log/slog"
+	"math"
+	"strconv"
 	"strings"
 
 	"kachabazar/internal/trace"
@@ -29,23 +32,11 @@ const (
 
 // New returns a logger that writes to w and tags every record with service.
 func New(w io.Writer, service string, level slog.Level, format Format) *slog.Logger {
-	var h slog.Handler
-	switch format {
-	case Text:
-		h = newTextHandler(w, service, level)
-	default:
-		h = &traceHandler{next: slog.NewJSONHandler(w, &slog.HandlerOptions{Level: level, ReplaceAttr: utcTime}).
-			WithAttrs([]slog.Attr{slog.String("service", service)})}
+	if format == Text {
+		return slog.New(newTextHandler(w, service, level))
 	}
-	return slog.New(h)
-}
-
-// utcTime renders the record time in UTC so every service (and both formats) agree.
-func utcTime(groups []string, a slog.Attr) slog.Attr {
-	if len(groups) == 0 && a.Key == slog.TimeKey && a.Value.Kind() == slog.KindTime {
-		a.Value = slog.TimeValue(a.Value.Time().UTC())
-	}
-	return a
+	return slog.New(&jsonHandler{next: slog.NewJSONHandler(w, &slog.HandlerOptions{Level: level}).
+		WithAttrs([]slog.Attr{slog.String("service", service)})})
 }
 
 // ParseLevel maps LOG_LEVEL values to slog levels. Unknown values return an error
@@ -78,39 +69,55 @@ func LevelForStatus(status int) slog.Level {
 	}
 }
 
-// traceHandler injects trace_id (from ctx) right after "service", so JSON lines
-// always read: time, level, msg, service, trace_id, <other fields>.
-//
-// Attributes added with Logger.With are held back and emitted after trace_id
-// (the wrapped JSON handler would otherwise pre-render them before it).
-type traceHandler struct {
+// jsonHandler wraps slog's JSONHandler and rebuilds each record once so that:
+//   - lines read: time (UTC), level, msg, service, trace_id, <other fields>;
+//   - Logger.With attributes come after trace_id (the wrapped handler would
+//     otherwise pre-render them in front of it);
+//   - float fields keep one JSON type: Go encodes 12.0 as 12, which log stores
+//     (OpenObserve, Elasticsearch) would infer as an integer column.
+type jsonHandler struct {
 	next  slog.Handler
-	attrs []slog.Attr
+	attrs []slog.Attr // from WithAttrs, emitted after trace_id
 }
 
-func (h *traceHandler) Enabled(ctx context.Context, l slog.Level) bool {
+func (h *jsonHandler) Enabled(ctx context.Context, l slog.Level) bool {
 	return h.next.Enabled(ctx, l)
 }
 
-func (h *traceHandler) Handle(ctx context.Context, r slog.Record) error {
-	id := trace.FromContext(ctx)
-	if id == "" && len(h.attrs) == 0 {
-		return h.next.Handle(ctx, r)
+func (h *jsonHandler) Handle(ctx context.Context, r slog.Record) error {
+	var buf [16]slog.Attr
+	as := buf[:0]
+	if id := trace.FromContext(ctx); id != "" {
+		as = append(as, slog.String("trace_id", id))
 	}
-	nr := slog.NewRecord(r.Time, r.Level, r.Message, r.PC)
-	if id != "" {
-		nr.AddAttrs(slog.String("trace_id", id))
+	for _, a := range h.attrs {
+		as = append(as, stableFloat(a))
 	}
-	nr.AddAttrs(h.attrs...)
-	r.Attrs(func(a slog.Attr) bool { nr.AddAttrs(a); return true })
+	r.Attrs(func(a slog.Attr) bool { as = append(as, stableFloat(a)); return true })
+
+	nr := slog.NewRecord(r.Time.UTC(), r.Level, r.Message, r.PC)
+	nr.AddAttrs(as...)
 	return h.next.Handle(ctx, nr)
 }
 
-func (h *traceHandler) WithAttrs(as []slog.Attr) slog.Handler {
-	return &traceHandler{next: h.next, attrs: append(h.attrs[:len(h.attrs):len(h.attrs)], as...)}
+func (h *jsonHandler) WithAttrs(as []slog.Attr) slog.Handler {
+	return &jsonHandler{next: h.next, attrs: append(h.attrs[:len(h.attrs):len(h.attrs)], as...)}
 }
 
 // WithGroup materialises held attributes first so they stay outside the group.
-func (h *traceHandler) WithGroup(name string) slog.Handler {
-	return &traceHandler{next: h.next.WithAttrs(h.attrs).WithGroup(name)}
+// (Not used by the services; trace_id would land inside the group.)
+func (h *jsonHandler) WithGroup(name string) slog.Handler {
+	return &jsonHandler{next: h.next.WithAttrs(h.attrs).WithGroup(name)}
+}
+
+// stableFloat renders whole-number floats with a decimal point (12 -> 12.0).
+func stableFloat(a slog.Attr) slog.Attr {
+	if a.Value.Kind() != slog.KindFloat64 {
+		return a
+	}
+	f := a.Value.Float64()
+	if f != math.Trunc(f) || math.IsInf(f, 0) {
+		return a
+	}
+	return slog.Any(a.Key, json.Number(strconv.FormatFloat(f, 'f', 1, 64)))
 }

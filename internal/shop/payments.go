@@ -7,6 +7,7 @@ import (
 	"runtime/debug"
 	"time"
 
+	"kachabazar/internal/fault"
 	"kachabazar/internal/httpx"
 	"kachabazar/internal/trace"
 )
@@ -30,7 +31,7 @@ func (p *payments) charge(w http.ResponseWriter, r *http.Request) {
 		httpx.Error(w, http.StatusBadRequest, "bad_request", "positive amount required")
 		return
 	}
-	brand := cardBrands[p.Fault.IntN(len(cardBrands))]
+	brand := fault.Pick(p.Fault, cardBrands)
 	last4 := fmt.Sprintf("%04d", p.Fault.IntN(10000))
 	waited := p.Fault.Sleep(ctx)
 
@@ -38,7 +39,7 @@ func (p *payments) charge(w http.ResponseWriter, r *http.Request) {
 		if p.Fault.Chance(0.5) {
 			p.Log.WarnContext(ctx, "card declined", "order_id", in.OrderID, "amount", in.Amount,
 				"currency", in.Currency, "card_brand", brand, "card_last4", last4,
-				"decline_reason", declineReasons[p.Fault.IntN(len(declineReasons))])
+				"decline_reason", fault.Pick(p.Fault, declineReasons))
 			httpx.Error(w, http.StatusPaymentRequired, "card_declined", "card was declined")
 			return
 		}

@@ -9,13 +9,16 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"math"
 	"net/http"
 	"os"
+	"slices"
 
 	"kachabazar/internal/config"
 	"kachabazar/internal/fault"
 	"kachabazar/internal/httpx"
+	"kachabazar/internal/logx"
 )
 
 // Deps are the collaborators every service gets.
@@ -61,25 +64,25 @@ var catalog = map[string]float64{
 	"sku-onion":   95,
 }
 
-// skus is the catalog keys in a fixed order (for deterministic random picks).
-var skus = []string{"sku-rice", "sku-lentils", "sku-hilsa", "sku-mango", "sku-coffee", "sku-tea", "sku-chili", "sku-onion"}
+// skus is the catalog keys, sorted so seeded random picks are deterministic.
+var skus = slices.Sorted(maps.Keys(catalog))
 
 const currency = "BDT"
 
 func roundMoney(v float64) float64 { return math.Round(v*100) / 100 }
 
-// errNetwork marks a downstream failure below HTTP (DNS, refused, timeout).
-type errNetwork struct {
-	target string
-	err    error
+// LogFormat is the log encoding each service uses: inventory logs plain text on
+// purpose, to exercise pipelines that have to cope with unstructured lines.
+func LogFormat(service string) logx.Format {
+	if service == config.Inventory {
+		return logx.Text
+	}
+	return logx.JSON
 }
 
-func (e *errNetwork) Error() string { return e.target + ": " + e.err.Error() }
-func (e *errNetwork) Unwrap() error { return e.err }
-
 // postJSON sends in as JSON to url and decodes a JSON response into out (if non-nil).
-// It returns the HTTP status; err is *errNetwork when no response was received.
-func postJSON(ctx context.Context, c *http.Client, target, url string, in, out any) (int, error) {
+// It returns the HTTP status; a non-nil error means no HTTP response was received.
+func postJSON(ctx context.Context, c *http.Client, url string, in, out any) (int, error) {
 	body, err := json.Marshal(in)
 	if err != nil {
 		return 0, err
@@ -91,14 +94,14 @@ func postJSON(ctx context.Context, c *http.Client, target, url string, in, out a
 	req.Header.Set("Content-Type", "application/json")
 	resp, err := c.Do(req)
 	if err != nil {
-		return 0, &errNetwork{target: target, err: err}
+		return 0, err
 	}
 	defer resp.Body.Close()
 	if out != nil {
 		// Error bodies are {"error":..} which decode harmlessly into most structs.
-		_ = json.NewDecoder(io.LimitReader(resp.Body, 64<<10)).Decode(out)
+		_ = json.NewDecoder(io.LimitReader(resp.Body, httpx.MaxBodyBytes)).Decode(out)
 	} else {
-		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 64<<10))
+		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, httpx.MaxBodyBytes))
 	}
 	return resp.StatusCode, nil
 }

@@ -118,3 +118,23 @@ func TestTextLoggerFormat(t *testing.T) {
 		})
 	}
 }
+
+func TestJSONFloatsKeepDecimalPoint(t *testing.T) {
+	tests := []struct {
+		in   float64
+		want string
+	}{
+		{12, `"v":12.0`},
+		{0, `"v":0.0`},
+		{12.5, `"v":12.5`},
+		{-3, `"v":-3.0`},
+		{2900, `"v":2900.0`},
+	}
+	for _, tt := range tests {
+		var buf bytes.Buffer
+		New(&buf, "x", slog.LevelInfo, JSON).Info("m", "v", tt.in)
+		if !strings.Contains(buf.String(), tt.want+"}") {
+			t.Errorf("Float64(%v) logged as %s, want %s", tt.in, strings.TrimSpace(buf.String()), tt.want)
+		}
+	}
+}
