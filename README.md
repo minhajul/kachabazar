@@ -92,8 +92,8 @@ Every service:
 | Service | Format | Highlights |
 |---|---|---|
 | gateway | JSON | proxies `POST /api/orders`; `GET /api/users/{id}` with debug `cache lookup` lines and random 401 `token expired` warnings; `POST /chaos?n=`; built-in load generator |
-| orders | JSON | `order received` / `order confirmed` / `order rejected` (warn) / `order failed` (error) with `order_id`, `sku`, `qty`, `amount`; `downstream call failed` on network errors |
-| inventory | **plain text** | `2026-11-25T15:30:01Z INFO [inventory] trace=… sku=sku-rice qty=2 remaining=198 msg="stock reserved"`; random `out of stock` → 409 |
+| orders | JSON | `order received` / `order confirmed` / `order rejected` (warn) / `order failed` (error) with `order_id`, `sku`, `qty`, `amount`; `downstream call failed` on network errors; `stock released` when payment fails after stock was reserved |
+| inventory | **plain text** | `2026-11-25T15:30:01Z INFO [inventory] trace=… sku=sku-rice qty=2 remaining=198 msg="stock reserved"`; random `out of stock` → 409; `POST /release` logs `reservation released` |
 | payments | JSON + stderr | failures are either WARN `card declined` (402) or a real recovered nil-pointer panic: a multi-line Go stack trace on stderr plus an ERROR `payment processor crashed` (502) |
 
 The pipeline then adds:
@@ -329,6 +329,10 @@ deploy/logging             namespace logging
   - librdkafka's in-memory queue is capped at 16 MiB. A longer backlog stays in Fluent Bit's
     filesystem buffer.
   - Messages still in that in-memory queue are lost if a collector pod is killed.
+- **Lab-grade transport and privileges:** Kafka, OpenObserve and RustFS talk plaintext HTTP
+  or TCP inside the cluster with no TLS, and the collector runs as root (read-only root
+  filesystem, all capabilities dropped) so it can read the root-owned container log files.
+  Fine for kind; not a production setup.
 - **Consumer buffer:** the consumer's filesystem buffer is an `emptyDir`. It survives container
   restarts but not pod deletion. Kafka still holds the data, but offsets are already committed
   for whatever sat in that buffer.

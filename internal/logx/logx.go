@@ -110,14 +110,19 @@ func (h *jsonHandler) WithGroup(name string) slog.Handler {
 	return &jsonHandler{next: h.next.WithAttrs(h.attrs).WithGroup(name)}
 }
 
-// stableFloat renders whole-number floats with a decimal point (12 -> 12.0).
+// stableFloat renders whole-number floats with a decimal point (12 -> 12.0) and
+// NaN/±Inf as null. JSON has no NaN/Inf; slog would write an "!ERROR:..." string
+// instead, flipping the field to a string type.
 func stableFloat(a slog.Attr) slog.Attr {
 	if a.Value.Kind() != slog.KindFloat64 {
 		return a
 	}
-	f := a.Value.Float64()
-	if f != math.Trunc(f) || math.IsInf(f, 0) {
+	switch f := a.Value.Float64(); {
+	case math.IsNaN(f) || math.IsInf(f, 0):
+		return slog.Any(a.Key, nil)
+	case f == math.Trunc(f):
+		return slog.Any(a.Key, json.Number(strconv.FormatFloat(f, 'f', 1, 64)))
+	default:
 		return a
 	}
-	return slog.Any(a.Key, json.Number(strconv.FormatFloat(f, 'f', 1, 64)))
 }

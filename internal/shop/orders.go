@@ -1,8 +1,10 @@
 package shop
 
 import (
+	"context"
 	"log/slog"
 	"net/http"
+	"time"
 
 	"kachabazar/internal/httpx"
 	"kachabazar/internal/trace"
@@ -40,6 +42,22 @@ type chargeResponse struct {
 	Error     string `json:"error"`
 }
 
+// Error codes inventory puts in {"error": ...} bodies. Orders matches on these,
+// not on bare status codes: a 404 from a wrong INVENTORY_URL path is not an
+// unknown product.
+const (
+	errUnknownSKU = "unknown_sku"
+	errOutOfStock = "out_of_stock"
+)
+
+// releaseTimeout bounds the compensating /release call.
+const releaseTimeout = 5 * time.Second
+
+// errorBody is the {"error": code} part of any service's error response.
+type errorBody struct {
+	Error string `json:"error"`
+}
+
 // create: validate → inventory /reserve → payments /charge.
 func (o *orders) create(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
@@ -69,23 +87,25 @@ func (o *orders) create(w http.ResponseWriter, r *http.Request) {
 
 	// 1) Reserve stock.
 	reserveURL := o.Cfg.InventoryURL + "/reserve"
-	status, err := postJSON(ctx, o.Client, reserveURL,
-		reserveRequest{OrderID: orderID, SKU: in.SKU, Qty: in.Qty}, nil)
+	reservation := reserveRequest{OrderID: orderID, SKU: in.SKU, Qty: in.Qty}
+	var invErr errorBody
+	status, err := postJSON(ctx, o.Client, reserveURL, reservation, &invErr)
 	if err != nil {
 		o.downstreamFailed(w, r, log, "inventory", reserveURL, err)
 		return
 	}
 	switch {
-	case status == http.StatusConflict:
+	case status == http.StatusConflict && invErr.Error == errOutOfStock:
 		log.WarnContext(ctx, "order rejected", "reason", "out_of_stock")
-		httpx.Error(w, http.StatusConflict, "out_of_stock", "not enough stock for "+in.SKU)
+		httpx.Error(w, http.StatusConflict, errOutOfStock, "not enough stock for "+in.SKU)
 		return
-	case status == http.StatusNotFound:
+	case status == http.StatusNotFound && invErr.Error == errUnknownSKU:
 		log.WarnContext(ctx, "order rejected", "reason", "unknown_sku")
-		httpx.Error(w, http.StatusNotFound, "unknown_sku", "no such product "+in.SKU)
+		httpx.Error(w, http.StatusNotFound, errUnknownSKU, "no such product "+in.SKU)
 		return
 	case status >= 300:
-		log.ErrorContext(ctx, "order failed", "reason", "inventory_error", "downstream_status", status)
+		log.ErrorContext(ctx, "order failed", "reason", "inventory_error", "downstream_status", status,
+			"downstream_error", invErr.Error)
 		httpx.Error(w, http.StatusBadGateway, "order_failed", "inventory error")
 		return
 	}
@@ -98,16 +118,19 @@ func (o *orders) create(w http.ResponseWriter, r *http.Request) {
 		chargeRequest{OrderID: orderID, UserID: in.UserID, Amount: amount, Currency: currency}, &cr)
 	if err != nil {
 		o.downstreamFailed(w, r, log, "payments", chargeURL, err)
+		o.releaseStock(ctx, log, reservation)
 		return
 	}
 	switch {
 	case status == http.StatusPaymentRequired:
 		log.WarnContext(ctx, "order rejected", "reason", "card_declined", "amount", amount, "currency", currency)
+		o.releaseStock(ctx, log, reservation)
 		httpx.Error(w, http.StatusPaymentRequired, "card_declined", "payment was declined")
 		return
 	case status >= 300:
 		log.ErrorContext(ctx, "order failed", "reason", "payment_error", "downstream_status", status,
 			"amount", amount, "currency", currency)
+		o.releaseStock(ctx, log, reservation)
 		httpx.Error(w, http.StatusBadGateway, "order_failed", "payment error")
 		return
 	}
@@ -118,6 +141,28 @@ func (o *orders) create(w http.ResponseWriter, r *http.Request) {
 		"order_id": orderID, "status": "confirmed", "amount": amount, "currency": currency,
 		"payment_id": cr.PaymentID,
 	})
+}
+
+// releaseStock undoes a reservation after payment failed (a compensating step;
+// a real system would retry it or hand it to an outbox).
+//
+// It must not inherit the request's cancellation: payment often fails *because*
+// the caller went away (client timeout, gateway pod shutting down), and a
+// canceled context would then skip the release and leak the stock.
+// WithoutCancel keeps the context values, including the trace ID.
+func (o *orders) releaseStock(ctx context.Context, log *slog.Logger, res reserveRequest) {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), releaseTimeout)
+	defer cancel()
+	url := o.Cfg.InventoryURL + "/release"
+	status, err := postJSON(ctx, o.Client, url, res, nil)
+	switch {
+	case err != nil:
+		log.ErrorContext(ctx, "stock release failed", "target", "inventory", "url", url, "error", err.Error())
+	case status >= 300:
+		log.ErrorContext(ctx, "stock release failed", "target", "inventory", "downstream_status", status)
+	default:
+		log.InfoContext(ctx, "stock released", "reason", "payment_failed")
+	}
 }
 
 // downstreamFailed handles a network-level failure (no HTTP response at all).

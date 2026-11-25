@@ -30,6 +30,7 @@ func newInventory(d Deps) *inventory {
 
 func (inv *inventory) routes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /reserve", inv.reserve)
+	mux.HandleFunc("POST /release", inv.release)
 	mux.HandleFunc("GET /stock/{sku}", inv.getStock)
 }
 
@@ -47,12 +48,12 @@ func (inv *inventory) reserve(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case !res.known:
 		inv.Log.WarnContext(ctx, "unknown sku", "order_id", in.OrderID, "sku", in.SKU, "qty", in.Qty)
-		httpx.Error(w, http.StatusNotFound, "unknown_sku", "no such sku")
+		httpx.Error(w, http.StatusNotFound, errUnknownSKU, "no such sku")
 		return
 	case !res.ok:
 		inv.Log.WarnContext(ctx, "out of stock", "order_id", in.OrderID, "sku", in.SKU,
 			"qty", in.Qty, "available", res.available)
-		httpx.Error(w, http.StatusConflict, "out_of_stock", "not enough stock")
+		httpx.Error(w, http.StatusConflict, errOutOfStock, "not enough stock")
 		return
 	}
 
@@ -94,6 +95,32 @@ func (inv *inventory) take(sku string, qty int) takeResult {
 	return res
 }
 
+// release puts a reservation back (orders calls it when payment fails).
+func (inv *inventory) release(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+	var in reserveRequest
+	if err := httpx.DecodeJSON(w, r, &in); err != nil || in.SKU == "" || in.Qty < 1 {
+		inv.Log.WarnContext(ctx, "bad release request", "sku", in.SKU, "qty", in.Qty)
+		httpx.Error(w, http.StatusBadRequest, "bad_request", "sku and qty>0 required")
+		return
+	}
+	inv.mu.Lock()
+	left, known := inv.stock[in.SKU]
+	if known {
+		left += in.Qty
+		inv.stock[in.SKU] = left
+	}
+	inv.mu.Unlock()
+	if !known {
+		inv.Log.WarnContext(ctx, "unknown sku", "order_id", in.OrderID, "sku", in.SKU, "qty", in.Qty)
+		httpx.Error(w, http.StatusNotFound, errUnknownSKU, "no such sku")
+		return
+	}
+	inv.Log.InfoContext(ctx, "reservation released", "order_id", in.OrderID, "sku", in.SKU,
+		"qty", in.Qty, "remaining", left)
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{"order_id": in.OrderID, "sku": in.SKU, "released": in.Qty})
+}
+
 func (inv *inventory) getStock(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	sku := r.PathValue("sku")
@@ -102,7 +129,7 @@ func (inv *inventory) getStock(w http.ResponseWriter, r *http.Request) {
 	inv.mu.Unlock()
 	inv.Log.DebugContext(ctx, "stock lookup", "sku", sku, "found", ok)
 	if !ok {
-		httpx.Error(w, http.StatusNotFound, "unknown_sku", "no such sku")
+		httpx.Error(w, http.StatusNotFound, errUnknownSKU, "no such sku")
 		return
 	}
 	httpx.WriteJSON(w, http.StatusOK, map[string]any{"sku": sku, "available": left})

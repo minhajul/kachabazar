@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"log/slog"
+	"math"
 	"regexp"
 	"strings"
 	"testing"
@@ -129,6 +130,9 @@ func TestJSONFloatsKeepDecimalPoint(t *testing.T) {
 		{12.5, `"v":12.5`},
 		{-3, `"v":-3.0`},
 		{2900, `"v":2900.0`},
+		{math.NaN(), `"v":null`},
+		{math.Inf(1), `"v":null`},
+		{math.Inf(-1), `"v":null`},
 	}
 	for _, tt := range tests {
 		var buf bytes.Buffer

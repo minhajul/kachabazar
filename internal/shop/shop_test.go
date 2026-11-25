@@ -13,6 +13,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"kachabazar/internal/config"
 	"kachabazar/internal/fault"
@@ -153,6 +154,91 @@ func TestOrderOutcomes(t *testing.T) {
 			}
 			if !strings.Contains(s.logs["orders"].String(), tt.wantLog) {
 				t.Errorf("orders logs lack %s:\n%s", tt.wantLog, s.logs["orders"])
+			}
+		})
+	}
+}
+
+func TestFailedPaymentReleasesStock(t *testing.T) {
+	s := startStack(t, map[string]float64{"payments": 1}) // every charge fails (402 or 502)
+	const orders, qty = 10, 3
+	for range orders {
+		if resp := s.order(t, "", fmt.Sprintf(`{"sku":"sku-tea","qty":%d}`, qty)); resp.StatusCode < 400 {
+			t.Fatalf("order unexpectedly succeeded: %d", resp.StatusCode)
+		}
+	}
+	if got := strings.Count(s.logs["inventory"].String(), `msg="reservation released"`); got != orders {
+		t.Errorf("inventory released %d reservations, want %d", got, orders)
+	}
+	if got := strings.Count(s.logs["orders"].String(), `"msg":"stock released"`); got != orders {
+		t.Errorf("orders logged %d releases, want %d", got, orders)
+	}
+	// Every reserve was undone, so the last line reports the initial stock.
+	if !strings.Contains(s.logs["inventory"].String(), fmt.Sprintf("sku=sku-tea qty=%d remaining=%d msg=\"reservation released\"", qty, initialStock)) {
+		t.Errorf("stock not restored to %d:\n%s", initialStock, s.logs["inventory"])
+	}
+}
+
+func TestReleaseSurvivesCanceledRequest(t *testing.T) {
+	var gotTrace string
+	released := make(chan struct{}, 1)
+	inv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotTrace = r.Header.Get(trace.Header)
+		released <- struct{}{}
+	}))
+	defer inv.Close()
+
+	var buf syncBuffer
+	o := newOrders(Deps{
+		Cfg:    config.Config{InventoryURL: inv.URL},
+		Log:    logx.New(&buf, "orders", slog.LevelInfo, logx.JSON),
+		Client: httpx.NewClient(0),
+	})
+	// The caller is gone (e.g. its gateway pod shut down) before the release.
+	ctx, cancel := context.WithCancel(trace.WithID(context.Background(), "t-cancel"))
+	cancel()
+	o.releaseStock(ctx, o.Log, reserveRequest{OrderID: "ord-1", SKU: "sku-rice", Qty: 1})
+
+	select {
+	case <-released:
+	default:
+		t.Fatalf("release was not sent after the request context was canceled:\n%s", buf.String())
+	}
+	if gotTrace != "t-cancel" {
+		t.Errorf("release lost the trace ID: got %q", gotTrace)
+	}
+	if !strings.Contains(buf.String(), `"msg":"stock released"`) {
+		t.Errorf("expected a stock released log, got:\n%s", buf.String())
+	}
+}
+
+func TestInventoryStatusNeedsErrorCode(t *testing.T) {
+	// A 404/409 without inventory's error code (e.g. a wrong INVENTORY_URL path)
+	// is an inventory failure, not "unknown product" / "out of stock".
+	tests := []struct {
+		name       string
+		status     int
+		body       string
+		wantStatus int
+		wantReason string
+	}{
+		{"real unknown sku", 404, `{"error":"unknown_sku"}`, 404, `"reason":"unknown_sku"`},
+		{"bare 404", 404, `404 page not found`, 502, `"reason":"inventory_error"`},
+		{"real out of stock", 409, `{"error":"out_of_stock"}`, 409, `"reason":"out_of_stock"`},
+		{"other 409", 409, `{"error":"conflict"}`, 502, `"reason":"inventory_error"`},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			inv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.WriteHeader(tt.status)
+				_, _ = io.WriteString(w, tt.body)
+			}))
+			defer inv.Close()
+			h, logs := newService(t, config.Config{Service: config.Orders, InventoryURL: inv.URL}, 0, io.Discard)
+			rr := httptest.NewRecorder()
+			h.ServeHTTP(rr, httptest.NewRequest(http.MethodPost, "/orders", strings.NewReader(`{"sku":"sku-rice","qty":1}`)))
+			if rr.Code != tt.wantStatus || !strings.Contains(logs.String(), tt.wantReason) {
+				t.Errorf("status %d (want %d), logs lack %s:\n%s", rr.Code, tt.wantStatus, tt.wantReason, logs)
 			}
 		})
 	}
@@ -380,6 +466,99 @@ func TestChaosSlotFreedWhenBurstEnds(t *testing.T) {
 	}
 	if len(g.bursts) != 0 {
 		t.Errorf("%d burst slots still held after all bursts finished", len(g.bursts))
+	}
+}
+
+func TestChaosBurstOutput(t *testing.T) {
+	var buf syncBuffer
+	g := newGateway(Deps{Log: logx.New(&buf, "gateway", slog.LevelInfo, logx.JSON), Fault: fault.New(0, 0, 1)})
+	const n = 200
+	g.bursts <- struct{}{}
+	g.emitBurst(context.Background(), "burst-test", n, 0)
+
+	seqs := map[float64]bool{}
+	var finished bool
+	for _, line := range strings.Split(strings.TrimSpace(buf.String()), "\n") {
+		var m map[string]any
+		if err := json.Unmarshal([]byte(line), &m); err != nil {
+			t.Fatalf("bad line %q", line)
+		}
+		if m["msg"] == "chaos burst finished" {
+			finished = m["lines"] == float64(n)
+			continue
+		}
+		if m["burst_id"] != "burst-test" || m["of"] != float64(n) {
+			t.Fatalf("unexpected line %s", line)
+		}
+		switch m["level"] {
+		case "INFO", "WARN", "ERROR": // never DEBUG: LOG_LEVEL=info must not drop burst lines
+		default:
+			t.Errorf("burst line at level %v", m["level"])
+		}
+		seqs[m["seq"].(float64)] = true
+	}
+	if len(seqs) != n || !seqs[1] || !seqs[n] || !finished {
+		t.Errorf("got %d distinct seq (want 1..%d), finished line ok=%v", len(seqs), n, finished)
+	}
+}
+
+func TestRunSelfLoad(t *testing.T) {
+	type hit struct{ method, path, ua, trace, body string }
+	var mu sync.Mutex
+	var hits []hit
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		b, _ := io.ReadAll(r.Body)
+		mu.Lock()
+		hits = append(hits, hit{r.Method, r.URL.Path, r.UserAgent(), r.Header.Get(trace.Header), string(b)})
+		mu.Unlock()
+	}))
+	defer srv.Close()
+
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	d := Deps{Log: logx.New(io.Discard, "gateway", slog.LevelInfo, logx.JSON), Client: httpx.NewClient(0), Fault: fault.New(0, 0, 7)}
+	go func() { RunSelfLoad(ctx, d, srv.URL, 500); close(done) }()
+	deadline := time.After(5 * time.Second)
+	for {
+		mu.Lock()
+		n := len(hits)
+		mu.Unlock()
+		if n >= 60 {
+			break
+		}
+		select {
+		case <-deadline:
+			t.Fatalf("only %d self-load requests in 5s", n)
+		case <-time.After(10 * time.Millisecond):
+		}
+	}
+	cancel()
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("RunSelfLoad did not stop after cancel")
+	}
+
+	mu.Lock()
+	defer mu.Unlock()
+	orders := 0
+	for _, h := range hits {
+		if h.ua != "kachabazar-selfload/1.0" || h.trace != "" {
+			t.Errorf("request %s %s: user-agent %q, trace header %q (want none; gateway mints it)", h.method, h.path, h.ua, h.trace)
+		}
+		switch {
+		case h.method == http.MethodPost && h.path == "/api/orders":
+			orders++
+			if !json.Valid([]byte(h.body)) {
+				t.Errorf("order body is not JSON: %q", h.body)
+			}
+		case h.method == http.MethodGet && (strings.HasPrefix(h.path, "/api/users/") || h.path == "/api/cart"):
+		default:
+			t.Errorf("unexpected self-load request %s %s", h.method, h.path)
+		}
+	}
+	if orders == 0 || orders == len(hits) {
+		t.Errorf("traffic mix looks wrong: %d orders out of %d requests", orders, len(hits))
 	}
 }
 
