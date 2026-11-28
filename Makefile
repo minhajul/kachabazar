@@ -59,7 +59,7 @@ deploy-logging: ## Install/upgrade the logging chart: RustFS, OpenObserve, Kafka
 
 deploy-app: ## Install/upgrade the kachabazar chart: the four services (namespace kachabazar)
 	$(HELM_UPGRADE) kachabazar charts/kachabazar -n kachabazar \
-		--set image.tag=$$(cat $(LOADED_TAG_FILE) 2>/dev/null || echo dev) $(APP_ARGS)
+		--set-string image.tag=$$(cat $(LOADED_TAG_FILE) 2>/dev/null || echo dev) $(APP_ARGS)
 
 reload: build load deploy-app ## Rebuild the image and roll the app onto it
 	@case '$(TAG)' in *dirty*) $(KUBECTL) -n kachabazar rollout restart deployment && \
