@@ -1,0 +1,57 @@
+# Creates the "openobserve" bucket once RustFS answers. Idempotent.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: rustfs-create-bucket
+  namespace: {{ .Release.Namespace }}
+  labels:
+    app.kubernetes.io/name: rustfs
+    {{- include "logging.labels" . | nindent 4 }}
+spec:
+  backoffLimit: 10
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: rustfs-create-bucket
+    spec:
+      restartPolicy: OnFailure
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext:
+        runAsUser: 65534
+        runAsNonRoot: true
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: s5cmd
+          image: peakcom/s5cmd:v2.3.0
+          command: ["/bin/sh", "-c"]
+          args:
+            - |
+              set -eu
+              echo "waiting for RustFS at $S3_ENDPOINT_URL ..."
+              until /s5cmd ls >/dev/null 2>&1; do sleep 3; done
+              if /s5cmd ls | grep -q "s3://$BUCKET\$"; then
+                echo "bucket $BUCKET already exists"
+              else
+                /s5cmd mb "s3://$BUCKET"
+              fi
+              /s5cmd ls
+          envFrom:
+            - configMapRef:
+                name: s3-client          # BUCKET, S3_ENDPOINT_URL, AWS_REGION
+          env:
+            - name: AWS_ACCESS_KEY_ID
+              valueFrom:
+                secretKeyRef: {name: rustfs-credentials, key: access-key}
+            - name: AWS_SECRET_ACCESS_KEY
+              valueFrom:
+                secretKeyRef: {name: rustfs-credentials, key: secret-key}
+          resources:
+            requests: {cpu: 10m, memory: 16Mi}
+            limits: {cpu: 100m, memory: 64Mi}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]

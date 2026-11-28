@@ -1,0 +1,13 @@
+# S3 client settings shared by the bucket Job and OpenObserve's wait-for-bucket
+# init container (s5cmd uses path-style requests for a custom endpoint).
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: s3-client
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "logging.labels" . | nindent 4 }}
+data:
+  BUCKET: openobserve
+  S3_ENDPOINT_URL: http://rustfs.logging.svc.cluster.local:9000
+  AWS_REGION: us-east-1

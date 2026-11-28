@@ -1,0 +1,7 @@
+apiVersion: v2
+name: logging
+description: >-
+  Log pipeline for the kachabazar lab: Fluent Bit DaemonSet -> Kafka (KRaft, single node)
+  -> Fluent Bit consumer -> OpenObserve, with parquet data stored in RustFS (S3).
+type: application
+version: 0.1.0

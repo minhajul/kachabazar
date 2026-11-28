@@ -1,0 +1,82 @@
+# Fluent Bit consumer: Kafka logs.raw (group openobserve-sink) -> OpenObserve.
+# Streams: "kachabazar" (app namespace) and "kubernetes" (everything else).
+# Pipeline config: files/consumer.yaml.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: fluent-bit-consumer
+  namespace: {{ .Release.Namespace }}
+  labels:
+    app.kubernetes.io/name: fluent-bit-consumer
+    {{- include "logging.labels" . | nindent 4 }}
+data:
+  fluent-bit.yaml: |
+    {{- .Files.Get "files/consumer.yaml" | nindent 4 }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: fluent-bit-consumer
+  namespace: {{ .Release.Namespace }}
+  labels:
+    app.kubernetes.io/name: fluent-bit-consumer
+    {{- include "logging.labels" . | nindent 4 }}
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: fluent-bit-consumer
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: fluent-bit-consumer
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      terminationGracePeriodSeconds: 30
+      securityContext:
+        runAsUser: 65534
+        runAsGroup: 65534
+        fsGroup: 65534
+        runAsNonRoot: true
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: fluent-bit
+          image: fluent/fluent-bit:5.2.1
+          command: ["/fluent-bit/bin/fluent-bit", "-c", "/fluent-bit/etc/conf/fluent-bit.yaml"]
+          envFrom:
+            - secretRef:
+                name: openobserve-root
+          ports:
+            - name: http
+              containerPort: 2020
+          readinessProbe:
+            httpGet: {path: /api/v1/health, port: http}
+            periodSeconds: 10
+          livenessProbe:
+            httpGet: {path: /, port: http}
+            initialDelaySeconds: 10
+            periodSeconds: 20
+          resources:
+            requests: {cpu: 20m, memory: 48Mi}
+            limits: {cpu: 500m, memory: 256Mi}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          volumeMounts:
+            - name: config
+              mountPath: /fluent-bit/etc/conf
+            - name: buffer
+              mountPath: /var/fluent-bit/buffer
+      volumes:
+        - name: config
+          configMap:
+            name: fluent-bit-consumer
+        - name: buffer
+          emptyDir:
+            sizeLimit: 2Gi

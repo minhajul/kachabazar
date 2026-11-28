@@ -1,0 +1,114 @@
+service:
+  flush: 1
+  log_level: info
+  http_server: on
+  http_listen: 0.0.0.0
+  http_port: 2020
+  health_check: on
+  # Filesystem buffering: chunks survive restarts and Kafka outages.
+  storage.path: /var/fluent-bit/state/buffer/
+  storage.sync: normal
+  storage.backlog.mem_limit: 16M
+  storage.max_chunks_up: 64
+  scheduler.base: 2
+  scheduler.cap: 30
+
+pipeline:
+  inputs:
+    - name: tail
+      tag: kube.*
+      path: /var/log/containers/*.log
+      # File names are <pod>_<namespace>_<container>-<id>.log; skip our own namespace.
+      exclude_path: /var/log/containers/*_logging_*.log
+      # 1) re-join lines the container runtime split (CRI "P" partial lines).
+      multiline.parser: cri
+      db: /var/fluent-bit/state/tail-containers.db
+      db.locking: true
+      read_from_head: true
+      refresh_interval: 5
+      rotate_wait: 30
+      skip_long_lines: on
+      buffer_chunk_size: 64k
+      buffer_max_size: 512k
+      storage.type: filesystem
+
+  filters:
+    # 2) give our stderr lines their own tag. The container runtime copies stdout
+    #    and stderr concurrently, so a stdout line can land in the middle of a
+    #    stderr stack trace, and the multiline filter groups lines by tag only.
+    #    The new tag no longer matches match_regex, so there is no re-emit loop.
+    #    Tags are kube.var.log.containers.<pod>_<namespace>_<container>-<id>.log
+    - name: rewrite_tag
+      match_regex: '^kube\.var\.log\.containers\.[^.]+_kachabazar_[^.]+\.log$'
+      rule: $stream ^stderr$ kube.var.log.containers.stderr.$TAG[4].log false
+      emitter_name: split_stderr
+      emitter_storage.type: filesystem
+      emitter_mem_buf_limit: 16M
+
+    # 3) join Go panics / stack traces (payments writes them to stderr) into one event.
+    #    Only for our namespace: this filter re-emits every record it sees.
+    - name: multiline
+      match: kube.*_kachabazar_*
+      multiline.key_content: log
+      multiline.parser: go
+      buffer: on
+      flush_ms: 1000
+      emitter_name: multiline_go
+      emitter_storage.type: filesystem
+      emitter_mem_buf_limit: 32M
+
+    # 4) add pod/namespace/labels. Lift JSON fields to the top level only for
+    #    our namespace, whose field types we control. Other workloads (etcd,
+    #    CoreDNS, ...) keep their JSON in `log`: merged, their fields would
+    #    clash on type (etcd logs a numeric trace_id, we log a string one).
+    - name: kubernetes
+      match_regex: '^kube\.var\.log\.containers\.[^.]+_kachabazar_[^.]+\.log$'
+      kube_tag_prefix: kube.var.log.containers.
+      merge_log: on
+      keep_log: off          # drop `log` once merged; plain-text lines keep it
+      labels: on
+      annotations: off
+      k8s-logging.exclude: on
+      buffer_size: 0
+    - name: kubernetes       # our stderr lines, re-tagged in step 2
+      match: kube.var.log.containers.stderr.*
+      kube_tag_prefix: kube.var.log.containers.stderr.
+      merge_log: on
+      keep_log: off
+      labels: on
+      annotations: off
+      k8s-logging.exclude: on
+      buffer_size: 0
+    - name: kubernetes
+      match_regex: '^kube\.var\.log\.containers\.(?!.*_kachabazar_).*$'
+      kube_tag_prefix: kube.var.log.containers.
+      merge_log: off
+      labels: on
+      annotations: off
+      k8s-logging.exclude: on
+      buffer_size: 0
+
+  outputs:
+    - name: kafka
+      match: kube.*
+      brokers: kafka.logging.svc.cluster.local:9092
+      topics: logs.raw
+      format: json
+      # Carry the original log time through Kafka; OpenObserve reads `_timestamp`.
+      timestamp_key: _timestamp
+      timestamp_format: iso8601
+      retry_limit: no_limits
+      storage.total_limit_size: 512M
+      rdkafka.client.id: fluent-bit-${NODE_NAME}
+      rdkafka.compression.codec: lz4
+      # librdkafka fails queued messages for an "unknown" topic after 30s and
+      # for any undeliverable message after 5 min. Both failures are only logged
+      # by out_kafka, i.e. dropped. Keep waiting instead (topic Job, broker restarts).
+      rdkafka.topic.metadata.propagation.max.ms: 600000
+      rdkafka.message.timeout.ms: 0
+      # ...but keep librdkafka's in-memory queue small (default ~1 GiB). When it
+      # is full, out_kafka returns a retry and the chunk stays in the
+      # filesystem buffer above (storage.total_limit_size) instead of RAM.
+      rdkafka.queue.buffering.max.kbytes: 16384
+      rdkafka.queue.buffering.max.messages: 20000
+      rdkafka.log.connection.close: false
