@@ -18,3 +18,8 @@ LOG_LEVEL: {{ .Values.config.logLevel | quote }}
 {{- define "kachabazar.configChecksum" -}}
 checksum/config: {{ include "kachabazar.configData" . | sha256sum }}
 {{- end }}
+
+{{- define "kachabazar.selectorLabels" -}}
+app.kubernetes.io/name: kachabazar
+app.kubernetes.io/component: {{ . }}
+{{- end }}

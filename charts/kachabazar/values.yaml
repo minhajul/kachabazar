@@ -21,11 +21,15 @@ terminationGracePeriodSeconds: 20
 
 services:
   - name: gateway
+    ingressFrom: ["*"]
     env:
       SELF_LOAD_RPS: "5"
   - name: orders
+    ingressFrom: [gateway]
   - name: inventory
+    ingressFrom: [orders]
   - name: payments
+    ingressFrom: [orders]
     sessionAffinity: ClientIP
 
 serviceEnv: {}
@@ -36,8 +40,3 @@ podDisruptionBudget:
 
 networkPolicy:
   enabled: true
-  ingress:
-    gateway: ["*"]
-    orders: [gateway]
-    inventory: [orders]
-    payments: [orders]

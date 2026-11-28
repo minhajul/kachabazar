@@ -6,16 +6,14 @@ metadata:
   name: {{ .name }}
   namespace: {{ $.Release.Namespace }}
   labels:
-    app.kubernetes.io/name: kachabazar
-    app.kubernetes.io/component: {{ .name }}
+    {{- include "kachabazar.selectorLabels" .name | nindent 4 }}
     {{- include "kachabazar.labels" $ | nindent 4 }}
 spec:
   {{- with .sessionAffinity }}
   sessionAffinity: {{ . }}
   {{- end }}
   selector:
-    app.kubernetes.io/name: kachabazar
-    app.kubernetes.io/component: {{ .name }}
+    {{- include "kachabazar.selectorLabels" .name | nindent 4 }}
   ports:
     - name: http
       port: 8080

@@ -9,21 +9,18 @@ metadata:
   name: {{ .name }}
   namespace: {{ $.Release.Namespace }}
   labels:
-    app.kubernetes.io/name: kachabazar
-    app.kubernetes.io/component: {{ .name }}
+    {{- include "kachabazar.selectorLabels" .name | nindent 4 }}
     {{- include "kachabazar.labels" $ | nindent 4 }}
 spec:
   replicas: {{ $.Values.replicas }}
   revisionHistoryLimit: 3
   selector:
     matchLabels:
-      app.kubernetes.io/name: kachabazar
-      app.kubernetes.io/component: {{ .name }}
+      {{- include "kachabazar.selectorLabels" .name | nindent 6 }}
   template:
     metadata:
       labels:
-        app.kubernetes.io/name: kachabazar
-        app.kubernetes.io/component: {{ .name }}
+        {{- include "kachabazar.selectorLabels" .name | nindent 8 }}
       annotations:
         {{- include "kachabazar.configChecksum" $ | nindent 8 }}
     spec:
@@ -42,8 +39,7 @@ spec:
           matchLabelKeys: [pod-template-hash]
           labelSelector:
             matchLabels:
-              app.kubernetes.io/name: kachabazar
-              app.kubernetes.io/component: {{ .name }}
+              {{- include "kachabazar.selectorLabels" .name | nindent 14 }}
       containers:
         - name: {{ .name }}
           image: "{{ $.Values.image.repository }}:{{ $.Values.image.tag | default $.Chart.AppVersion }}"

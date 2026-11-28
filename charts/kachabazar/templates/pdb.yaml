@@ -7,14 +7,12 @@ metadata:
   name: {{ .name }}
   namespace: {{ $.Release.Namespace }}
   labels:
-    app.kubernetes.io/name: kachabazar
-    app.kubernetes.io/component: {{ .name }}
+    {{- include "kachabazar.selectorLabels" .name | nindent 4 }}
     {{- include "kachabazar.labels" $ | nindent 4 }}
 spec:
   minAvailable: {{ $.Values.podDisruptionBudget.minAvailable }}
   selector:
     matchLabels:
-      app.kubernetes.io/name: kachabazar
-      app.kubernetes.io/component: {{ .name }}
+      {{- include "kachabazar.selectorLabels" .name | nindent 6 }}
 {{- end }}
 {{- end }}
