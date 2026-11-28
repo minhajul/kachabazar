@@ -83,7 +83,7 @@ func TestJSONLoggerFields(t *testing.T) {
 			t.Errorf("field %s = %v, want %v", k, m[k], want)
 		}
 	}
-	// Key order: time, level, msg, service, trace_id, then With() and call-site fields.
+
 	if !regexp.MustCompile(`^\{"time":"[^"]+Z","level":"INFO","msg":"order received","service":"orders","trace_id":"abc123","order_id":"ord-1","qty":2\}$`).MatchString(line) {
 		t.Errorf("unexpected field order: %s", line)
 	}

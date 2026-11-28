@@ -42,23 +42,17 @@ type chargeResponse struct {
 	Error     string `json:"error"`
 }
 
-// Error codes inventory puts in {"error": ...} bodies. Orders matches on these,
-// not on bare status codes: a 404 from a wrong INVENTORY_URL path is not an
-// unknown product.
 const (
 	errUnknownSKU = "unknown_sku"
 	errOutOfStock = "out_of_stock"
 )
 
-// releaseTimeout bounds the compensating /release call.
 const releaseTimeout = 5 * time.Second
 
-// errorBody is the {"error": code} part of any service's error response.
 type errorBody struct {
 	Error string `json:"error"`
 }
 
-// create: validate → inventory /reserve → payments /charge.
 func (o *orders) create(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	var in orderRequest
@@ -85,7 +79,6 @@ func (o *orders) create(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// 1) Reserve stock.
 	reserveURL := o.Cfg.InventoryURL + "/reserve"
 	reservation := reserveRequest{OrderID: orderID, SKU: in.SKU, Qty: in.Qty}
 	var invErr errorBody
@@ -110,7 +103,6 @@ func (o *orders) create(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// 2) Charge. Unknown SKUs were rejected by inventory, so the price exists.
 	amount := roundMoney(catalog[in.SKU] * float64(in.Qty))
 	chargeURL := o.Cfg.PaymentsURL + "/charge"
 	var cr chargeResponse
@@ -143,13 +135,6 @@ func (o *orders) create(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// releaseStock undoes a reservation after payment failed (a compensating step;
-// a real system would retry it or hand it to an outbox).
-//
-// It must not inherit the request's cancellation: payment often fails *because*
-// the caller went away (client timeout, gateway pod shutting down), and a
-// canceled context would then skip the release and leak the stock.
-// WithoutCancel keeps the context values, including the trace ID.
 func (o *orders) releaseStock(ctx context.Context, log *slog.Logger, res reserveRequest) {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), releaseTimeout)
 	defer cancel()
@@ -165,7 +150,6 @@ func (o *orders) releaseStock(ctx context.Context, log *slog.Logger, res reserve
 	}
 }
 
-// downstreamFailed handles a network-level failure (no HTTP response at all).
 func (o *orders) downstreamFailed(w http.ResponseWriter, r *http.Request, log *slog.Logger, target, url string, err error) {
 	ctx := r.Context()
 	log.ErrorContext(ctx, "downstream call failed", "target", target, "url", url, "error", err.Error())

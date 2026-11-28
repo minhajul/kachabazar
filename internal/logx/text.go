@@ -13,16 +13,13 @@ import (
 	"kachabazar/internal/trace"
 )
 
-// textHandler writes deliberately "legacy" plain-text lines:
-//
-//	2026-11-25T15:30:01Z INFO [inventory] trace=abc sku=sku-coffee qty=2 msg="stock reserved"
 type textHandler struct {
 	mu      *sync.Mutex
 	w       io.Writer
 	service string
 	level   slog.Leveler
-	prefix  string // group prefix, e.g. "req."
-	attrs   []byte // pre-rendered " k=v" pairs from WithAttrs
+	prefix  string
+	attrs   []byte
 }
 
 func newTextHandler(w io.Writer, service string, level slog.Leveler) *textHandler {

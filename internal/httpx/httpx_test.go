@@ -19,8 +19,8 @@ func TestWrapTraceID(t *testing.T) {
 	tests := []struct {
 		name       string
 		header     string
-		wantSame   bool // response echoes the inbound header
-		wantLength int  // when generated
+		wantSame   bool
+		wantLength int
 	}{
 		{"generated when missing", "", false, 32},
 		{"kept when present", "trace-from-client-01", true, 0},
@@ -100,7 +100,7 @@ func TestAccessLogLevelAndHealthz(t *testing.T) {
 	tests := []struct {
 		path      string
 		status    int
-		wantLevel string // "" = no log line expected
+		wantLevel string
 	}{
 		{"/ok", 200, "INFO"},
 		{"/missing", 404, "WARN"},

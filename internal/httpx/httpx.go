@@ -1,5 +1,3 @@
-// Package httpx holds the HTTP plumbing shared by all services: trace + access-log
-// middleware, a trace-forwarding client, and small JSON helpers.
 package httpx
 
 import (
@@ -15,17 +13,10 @@ import (
 	"kachabazar/internal/trace"
 )
 
-// HealthPath is served by every service and never access-logged.
 const HealthPath = "/healthz"
 
-// MaxBodyBytes caps request and downstream response bodies.
 const MaxBodyBytes = 64 << 10
 
-// Wrap returns the outer handler for a service:
-//   - GET /healthz answers "ok" without logging;
-//   - every other request gets a trace ID (from X-Trace-Id, or a new one),
-//     echoes it back in the response, is protected against panics,
-//     and produces one access-log line whose level follows the status code.
 func Wrap(log *slog.Logger, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == HealthPath {
@@ -73,8 +64,6 @@ func Wrap(log *slog.Logger, next http.Handler) http.Handler {
 	})
 }
 
-// Millis converts d to milliseconds with 0.01 ms precision.
-// (logx keeps whole numbers typed as floats, e.g. 12.0, in the JSON output.)
 func Millis(d time.Duration) float64 {
 	return float64(d.Round(10*time.Microsecond)) / float64(time.Millisecond)
 }
@@ -87,7 +76,6 @@ func remoteIP(r *http.Request) string {
 	return host
 }
 
-// statusRecorder captures the response status (0 until the header is written).
 type statusRecorder struct {
 	http.ResponseWriter
 	status int
@@ -110,11 +98,8 @@ func (s *statusRecorder) Write(b []byte) (int, error) {
 	return n, err
 }
 
-// Unwrap lets http.ResponseController reach the underlying writer.
 func (s *statusRecorder) Unwrap() http.ResponseWriter { return s.ResponseWriter }
 
-// NewClient returns the shared outgoing client. It applies conservative timeouts
-// and copies the trace ID from each request's context into X-Trace-Id.
 func NewClient(timeout time.Duration) *http.Client {
 	base := http.DefaultTransport.(*http.Transport).Clone()
 	base.DialContext = (&net.Dialer{Timeout: 2 * time.Second, KeepAlive: 30 * time.Second}).DialContext
@@ -125,30 +110,26 @@ func NewClient(timeout time.Duration) *http.Client {
 	return &http.Client{Timeout: timeout, Transport: traceTransport{base}}
 }
 
-// traceTransport forwards the context trace ID on every outgoing request.
 type traceTransport struct{ base http.RoundTripper }
 
 func (t traceTransport) RoundTrip(r *http.Request) (*http.Response, error) {
 	if id := trace.FromContext(r.Context()); id != "" && r.Header.Get(trace.Header) != id {
-		r = r.Clone(r.Context()) // RoundTrippers must not mutate the caller's request
+		r = r.Clone(r.Context())
 		r.Header.Set(trace.Header, id)
 	}
 	return t.base.RoundTrip(r)
 }
 
-// WriteJSON writes v as a JSON response with the given status.
 func WriteJSON(w http.ResponseWriter, status int, v any) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
 	_ = json.NewEncoder(w).Encode(v)
 }
 
-// Error writes {"error": code, "message": msg}.
 func Error(w http.ResponseWriter, status int, code, msg string) {
 	WriteJSON(w, status, map[string]string{"error": code, "message": msg})
 }
 
-// DecodeJSON decodes a small JSON request body into v.
 func DecodeJSON(w http.ResponseWriter, r *http.Request, v any) error {
 	return json.NewDecoder(http.MaxBytesReader(w, r.Body, MaxBodyBytes)).Decode(v)
 }

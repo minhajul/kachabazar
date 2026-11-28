@@ -22,7 +22,6 @@ import (
 	"kachabazar/internal/trace"
 )
 
-// syncBuffer is a goroutine-safe bytes.Buffer for capturing logs.
 type syncBuffer struct {
 	mu sync.Mutex
 	b  bytes.Buffer
@@ -42,12 +41,10 @@ func (s *syncBuffer) String() string {
 
 type stack struct {
 	gateway *httptest.Server
-	logs    map[string]*syncBuffer // per-service captured stdout
-	stderr  *syncBuffer            // payments' stack traces
+	logs    map[string]*syncBuffer
+	stderr  *syncBuffer
 }
 
-// newService builds one service's handler wired exactly like main does,
-// logging (at debug) into a buffer. stderr receives payments' stack traces.
 func newService(t *testing.T, cfg config.Config, rate float64, stderr io.Writer) (http.Handler, *syncBuffer) {
 	t.Helper()
 	buf := &syncBuffer{}
@@ -64,7 +61,6 @@ func newService(t *testing.T, cfg config.Config, rate float64, stderr io.Writer)
 	return h, buf
 }
 
-// startStack wires four in-process services together. rates sets ERROR_RATE per service.
 func startStack(t *testing.T, rates map[string]float64) *stack {
 	t.Helper()
 	s := &stack{logs: map[string]*syncBuffer{}, stderr: &syncBuffer{}}
@@ -100,7 +96,7 @@ func (s *stack) order(t *testing.T, traceID, body string) *http.Response {
 func TestTracePropagatesAcrossAllServices(t *testing.T) {
 	tests := []struct {
 		name    string
-		inbound string // X-Trace-Id sent by the client ("" = gateway generates)
+		inbound string
 	}{
 		{"client supplied", "e2e-trace-42"},
 		{"gateway generated", ""},
@@ -137,7 +133,7 @@ func TestOrderOutcomes(t *testing.T) {
 		rates      map[string]float64
 		body       string
 		wantStatus int
-		wantLog    string // substring expected in orders logs
+		wantLog    string
 	}{
 		{"confirmed", nil, `{"sku":"sku-rice","qty":1}`, 201, `"msg":"order confirmed"`},
 		{"validation", nil, `{"sku":"sku-rice","qty":0}`, 400, `"reason":"validation_failed"`},
@@ -160,7 +156,7 @@ func TestOrderOutcomes(t *testing.T) {
 }
 
 func TestFailedPaymentReleasesStock(t *testing.T) {
-	s := startStack(t, map[string]float64{"payments": 1}) // every charge fails (402 or 502)
+	s := startStack(t, map[string]float64{"payments": 1})
 	const orders, qty = 10, 3
 	for range orders {
 		if resp := s.order(t, "", fmt.Sprintf(`{"sku":"sku-tea","qty":%d}`, qty)); resp.StatusCode < 400 {
@@ -173,7 +169,7 @@ func TestFailedPaymentReleasesStock(t *testing.T) {
 	if got := strings.Count(s.logs["orders"].String(), `"msg":"stock released"`); got != orders {
 		t.Errorf("orders logged %d releases, want %d", got, orders)
 	}
-	// Every reserve was undone, so the last line reports the initial stock.
+
 	if !strings.Contains(s.logs["inventory"].String(), fmt.Sprintf("sku=sku-tea qty=%d remaining=%d msg=\"reservation released\"", qty, initialStock)) {
 		t.Errorf("stock not restored to %d:\n%s", initialStock, s.logs["inventory"])
 	}
@@ -194,7 +190,7 @@ func TestReleaseSurvivesCanceledRequest(t *testing.T) {
 		Log:    logx.New(&buf, "orders", slog.LevelInfo, logx.JSON),
 		Client: httpx.NewClient(0),
 	})
-	// The caller is gone (e.g. its gateway pod shut down) before the release.
+
 	ctx, cancel := context.WithCancel(trace.WithID(context.Background(), "t-cancel"))
 	cancel()
 	o.releaseStock(ctx, o.Log, reserveRequest{OrderID: "ord-1", SKU: "sku-rice", Qty: 1})
@@ -213,8 +209,7 @@ func TestReleaseSurvivesCanceledRequest(t *testing.T) {
 }
 
 func TestInventoryStatusNeedsErrorCode(t *testing.T) {
-	// A 404/409 without inventory's error code (e.g. a wrong INVENTORY_URL path)
-	// is an inventory failure, not "unknown product" / "out of stock".
+
 	tests := []struct {
 		name       string
 		status     int
@@ -265,8 +260,6 @@ func TestDownstreamNetworkFailureIsLogged(t *testing.T) {
 	}
 }
 
-// goMultiline mirrors Fluent Bit's built-in "go" multiline parser
-// (src/multiline/flb_ml_parser_go.c, v5.2.1). Each rule: from-states, regex, to-state.
 var goMultiline = []struct {
 	from []string
 	re   *regexp.Regexp
@@ -282,7 +275,6 @@ var goMultiline = []struct {
 	{[]string{"go_frame_2"}, regexp.MustCompile(`^\s`), "go_frame_1"},
 }
 
-// groupGoMultiline returns how many events the lines would become.
 func groupGoMultiline(lines []string) int {
 	events, state := 0, ""
 	for _, line := range lines {
@@ -296,11 +288,11 @@ func groupGoMultiline(lines []string) int {
 				}
 			}
 		}
-		if next != "" { // continuation
+		if next != "" {
 			state = next
 			continue
 		}
-		events++ // new event; does it start a multiline?
+		events++
 		state = ""
 		for _, r := range goMultiline {
 			if r.from[0] == "start_state" && r.re.MatchString(line) {
@@ -325,14 +317,14 @@ func TestPanicTraceIsOneGoMultilineEvent(t *testing.T) {
 	if got := groupGoMultiline(lines); got != 1 {
 		t.Errorf("Fluent Bit go parser would split this into %d events, want 1:\n%s", got, out)
 	}
-	// Sanity check the simulator: a JSON line after the trace is a separate event.
+
 	if got := groupGoMultiline(append(lines, `{"level":"INFO"}`)); got != 2 {
 		t.Errorf("simulator grouped trailing JSON line: %d events", got)
 	}
 }
 
 func TestPaymentsCrashWritesStackToStderr(t *testing.T) {
-	// ERROR_RATE=1 → every charge fails; with seed 1 we get both outcomes over a few calls.
+
 	s := startStack(t, map[string]float64{"payments": 1})
 	codes := map[int]int{}
 	for range 20 {
@@ -352,9 +344,6 @@ func TestPaymentsCrashWritesStackToStderr(t *testing.T) {
 	}
 }
 
-// TestJSONFieldTypesAreStable drives mixed traffic and checks that every JSON
-// field keeps a single type across all lines. Log stores infer column types,
-// so an int/float/string flip (e.g. duration_ms 12 vs 12.5) breaks queries.
 func TestJSONFieldTypesAreStable(t *testing.T) {
 	s := startStack(t, map[string]float64{"payments": 0.5, "inventory": 0.2, "gateway": 0.2})
 	for i := range 40 {
@@ -416,8 +405,7 @@ func TestChaosParameters(t *testing.T) {
 		{"?n=0", http.StatusBadRequest},
 		{"?n=-3", http.StatusBadRequest},
 		{"?n=abc", http.StatusBadRequest},
-		// These used to reach time.NewTicker with a non-positive interval and
-		// crash the whole process from the burst goroutine.
+
 		{"?n=5&rps=1e10", http.StatusBadRequest},
 		{"?n=5&rps=Inf", http.StatusBadRequest},
 		{"?n=5&rps=NaN", http.StatusBadRequest},
@@ -444,7 +432,7 @@ func TestChaosConcurrencyLimit(t *testing.T) {
 		h.ServeHTTP(rr, httptest.NewRequest(http.MethodPost, "/chaos"+q, nil))
 		return rr.Code
 	}
-	// Slow bursts (1 line/s) hold their slots for the rest of the test.
+
 	for i := range maxConcurrentBursts {
 		if got := post("?n=1000&rps=1"); got != http.StatusAccepted {
 			t.Fatalf("burst %d: status %d, want 202", i+1, got)
@@ -460,7 +448,7 @@ func TestChaosConcurrencyLimit(t *testing.T) {
 
 func TestChaosSlotFreedWhenBurstEnds(t *testing.T) {
 	g := newGateway(Deps{Log: logx.New(io.Discard, "gateway", slog.LevelInfo, logx.JSON), Fault: fault.New(0, 0, 1)})
-	for range 3 * maxConcurrentBursts { // more bursts than slots, run one after another
+	for range 3 * maxConcurrentBursts {
 		g.bursts <- struct{}{}
 		g.emitBurst(context.Background(), "b", 3, 0)
 	}
@@ -491,7 +479,7 @@ func TestChaosBurstOutput(t *testing.T) {
 			t.Fatalf("unexpected line %s", line)
 		}
 		switch m["level"] {
-		case "INFO", "WARN", "ERROR": // never DEBUG: LOG_LEVEL=info must not drop burst lines
+		case "INFO", "WARN", "ERROR":
 		default:
 			t.Errorf("burst line at level %v", m["level"])
 		}

@@ -13,7 +13,6 @@ const (
 	restockAmount = 150
 )
 
-// inventory keeps per-pod, in-memory stock. It logs in PLAIN TEXT (see logx.Text).
 type inventory struct {
 	Deps
 	mu    sync.Mutex
@@ -67,11 +66,9 @@ func (inv *inventory) reserve(w http.ResponseWriter, r *http.Request) {
 
 type takeResult struct {
 	known, ok, restocked bool
-	available            int // stock after the reservation, or what we report on a stock-out
+	available            int
 }
 
-// take reserves qty of sku. A random stock-out (ERROR_RATE) models a race with
-// another warehouse and reports 0 available.
 func (inv *inventory) take(sku string, qty int) takeResult {
 	inv.mu.Lock()
 	defer inv.mu.Unlock()
@@ -95,7 +92,6 @@ func (inv *inventory) take(sku string, qty int) takeResult {
 	return res
 }
 
-// release puts a reservation back (orders calls it when payment fails).
 func (inv *inventory) release(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	var in reserveRequest

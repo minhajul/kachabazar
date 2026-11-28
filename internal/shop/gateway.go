@@ -17,19 +17,15 @@ import (
 	"kachabazar/internal/trace"
 )
 
-// MaxChaosLines caps POST /chaos?n=...
 const MaxChaosLines = 1_000_000
 
-// maxConcurrentBursts bounds how many /chaos bursts one gateway pod runs at once,
-// so a loop of POSTs cannot pile up goroutines and fill the node's disk.
 const maxConcurrentBursts = 2
 
-// maxUserID: users 1..maxUserID exist; higher IDs return 404.
 const maxUserID = 1000
 
 type gateway struct {
 	Deps
-	bursts chan struct{} // semaphore: one slot per running chaos burst
+	bursts chan struct{}
 }
 
 func newGateway(d Deps) *gateway {
@@ -42,7 +38,6 @@ func (g *gateway) routes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /chaos", g.chaos)
 }
 
-// createOrder proxies the request body to the orders service.
 func (g *gateway) createOrder(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	target := g.Cfg.OrdersURL + "/orders"
@@ -69,7 +64,6 @@ func (g *gateway) createOrder(w http.ResponseWriter, r *http.Request) {
 var firstNames = []string{"Rahim", "Karim", "Fatema", "Nusrat", "Tanvir", "Ayesha", "Sabbir", "Mitu", "Arif", "Shirin"}
 var tiers = []string{"bronze", "silver", "gold"}
 
-// getUser is served locally: fake cache lookup, occasional expired tokens.
 func (g *gateway) getUser(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	raw := r.PathValue("id")
@@ -102,8 +96,6 @@ func (g *gateway) getUser(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// chaos emits n log lines in the background as fast as possible (or at ?rps=).
-// Every line carries burst_id and seq so you can count them downstream.
 func (g *gateway) chaos(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	n := 10_000
@@ -119,7 +111,7 @@ func (g *gateway) chaos(w http.ResponseWriter, r *http.Request) {
 		g.Log.WarnContext(ctx, "chaos burst capped", "requested", n, "cap", MaxChaosLines)
 		n = MaxChaosLines
 	}
-	var rps float64 // 0 = as fast as possible
+	var rps float64
 	if raw := r.URL.Query().Get("rps"); raw != "" {
 		v, err := strconv.ParseFloat(raw, 64)
 		if err != nil || !config.ValidRPS(v) {
@@ -141,13 +133,11 @@ func (g *gateway) chaos(w http.ResponseWriter, r *http.Request) {
 
 	burstID := "burst-" + trace.NewID()[:12]
 	g.Log.InfoContext(ctx, "chaos burst started", "burst_id", burstID, "lines", n, "rps", rps)
-	// Detach from the request so the burst outlives it, but keep the trace ID.
+
 	go g.emitBurst(trace.WithID(context.Background(), trace.FromContext(ctx)), burstID, n, rps)
 	httpx.WriteJSON(w, http.StatusAccepted, map[string]any{"burst_id": burstID, "lines": n})
 }
 
-// emitBurst writes the burst and frees its slot in g.bursts. rps must be 0 or
-// config.ValidRPS (so the ticker interval is always positive).
 func (g *gateway) emitBurst(ctx context.Context, burstID string, n int, rps float64) {
 	defer func() { <-g.bursts }()
 	start := time.Now()
@@ -164,7 +154,7 @@ func (g *gateway) emitBurst(ctx context.Context, burstID string, n int, rps floa
 			slog.String("burst_id", burstID), slog.Int("seq", seq), slog.Int("of", n),
 			slog.String("sku", fault.Pick(g.Fault, skus)), slog.Int("user_id", 1+g.Fault.IntN(maxUserID)),
 		}
-		// Only INFO/WARN/ERROR so LOG_LEVEL=info never drops burst lines.
+
 		switch p := g.Fault.Float64(); {
 		case p < 0.05:
 			g.Log.LogAttrs(ctx, slog.LevelError, "chaos event: simulated failure", attrs...)
@@ -178,9 +168,6 @@ func (g *gateway) emitBurst(ctx context.Context, burstID string, n int, rps floa
 		"duration_ms", httpx.Millis(time.Since(start)))
 }
 
-// --- self-load traffic generator -------------------------------------------
-
-// loadAction is one kind of synthetic request.
 type loadAction struct {
 	name   string
 	weight int
@@ -209,7 +196,6 @@ var loadMix = []loadAction{
 	}},
 }
 
-// pickWeighted returns the action whose cumulative weight covers roll (0 <= roll < total).
 func pickWeighted(mix []loadAction, roll int) loadAction {
 	for _, a := range mix {
 		if roll < a.weight {
@@ -228,9 +214,6 @@ func totalWeight(mix []loadAction) int {
 	return t
 }
 
-// RunSelfLoad sends rps requests per second (config.ValidRPS) to baseURL
-// (normally this gateway's own port) until ctx is cancelled. Requests carry no X-Trace-Id, so
-// the gateway mints a new trace for each one, exactly like external traffic.
 func RunSelfLoad(ctx context.Context, d Deps, baseURL string, rps float64) {
 	total := totalWeight(loadMix)
 	sem := make(chan struct{}, 32)

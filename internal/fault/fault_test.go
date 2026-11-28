@@ -11,7 +11,7 @@ func TestErrorRate(t *testing.T) {
 	tests := []struct {
 		name     string
 		rate     float64
-		wantRate float64 // after clamping
+		wantRate float64
 		tol      float64
 	}{
 		{"zero never fails", 0, 0, 0},

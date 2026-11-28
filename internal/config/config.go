@@ -1,4 +1,3 @@
-// Package config reads service configuration from environment variables.
 package config
 
 import (
@@ -12,7 +11,6 @@ import (
 	"kachabazar/internal/logx"
 )
 
-// Service names accepted in SERVICE.
 const (
 	Gateway   = "gateway"
 	Orders    = "orders"
@@ -20,18 +18,13 @@ const (
 	Payments  = "payments"
 )
 
-// Bounds for request rates (SELF_LOAD_RPS, /chaos?rps=). They keep the derived
-// ticker interval between 1µs and 100s: time.NewTicker panics on intervals <= 0,
-// and a huge or tiny rate would round to, or overflow into, exactly that.
 const (
 	MinRPS = 0.01
 	MaxRPS = 1_000_000
 )
 
-// ValidRPS reports whether r is a usable positive request rate.
 func ValidRPS(r float64) bool { return r >= MinRPS && r <= MaxRPS }
 
-// Config is the fully-resolved runtime configuration.
 type Config struct {
 	Service      string
 	Port         int
@@ -44,9 +37,6 @@ type Config struct {
 	SelfLoadRPS  float64
 }
 
-// Load reads configuration via getenv (os.Getenv in production).
-// Bad optional values fall back to defaults and are reported as warnings;
-// a missing or unknown SERVICE is a hard error.
 func Load(getenv func(string) string) (Config, []string, error) {
 	var warns []string
 	get := func(k, def string) string {

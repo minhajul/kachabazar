@@ -1,5 +1,3 @@
-// Package shop implements the four kachabazar services. One binary, one image:
-// SERVICE selects which routes are mounted.
 package shop
 
 import (
@@ -21,17 +19,15 @@ import (
 	"kachabazar/internal/logx"
 )
 
-// Deps are the collaborators every service gets.
 type Deps struct {
 	Cfg    config.Config
 	Log    *slog.Logger
 	Client *http.Client
 	Fault  *fault.Injector
-	// Stderr receives payments' panic-style stack traces. Defaults to os.Stderr.
+
 	Stderr io.Writer
 }
 
-// Handler builds the full HTTP handler (routes + middleware) for d.Cfg.Service.
 func Handler(d Deps) (http.Handler, error) {
 	if d.Stderr == nil {
 		d.Stderr = os.Stderr
@@ -52,7 +48,6 @@ func Handler(d Deps) (http.Handler, error) {
 	return httpx.Wrap(d.Log, mux), nil
 }
 
-// Catalog: a tiny Dhaka "kacha bazar" (fresh market). Prices in BDT.
 var catalog = map[string]float64{
 	"sku-rice":    85,
 	"sku-lentils": 140,
@@ -64,15 +59,12 @@ var catalog = map[string]float64{
 	"sku-onion":   95,
 }
 
-// skus is the catalog keys, sorted so seeded random picks are deterministic.
 var skus = slices.Sorted(maps.Keys(catalog))
 
 const currency = "BDT"
 
 func roundMoney(v float64) float64 { return math.Round(v*100) / 100 }
 
-// LogFormat is the log encoding each service uses: inventory logs plain text on
-// purpose, to exercise pipelines that have to cope with unstructured lines.
 func LogFormat(service string) logx.Format {
 	if service == config.Inventory {
 		return logx.Text
@@ -80,8 +72,6 @@ func LogFormat(service string) logx.Format {
 	return logx.JSON
 }
 
-// postJSON sends in as JSON to url and decodes a JSON response into out (if non-nil).
-// It returns the HTTP status; a non-nil error means no HTTP response was received.
 func postJSON(ctx context.Context, c *http.Client, url string, in, out any) (int, error) {
 	body, err := json.Marshal(in)
 	if err != nil {
@@ -98,7 +88,7 @@ func postJSON(ctx context.Context, c *http.Client, url string, in, out any) (int
 	}
 	defer resp.Body.Close()
 	if out != nil {
-		// Error bodies are {"error":..} which decode harmlessly into most structs.
+
 		_ = json.NewDecoder(io.LimitReader(resp.Body, httpx.MaxBodyBytes)).Decode(out)
 	} else {
 		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, httpx.MaxBodyBytes))
