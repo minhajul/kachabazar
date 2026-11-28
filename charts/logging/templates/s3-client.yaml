@@ -1,7 +1,6 @@
 # S3 client settings shared by the bucket Job and OpenObserve's wait-for-bucket
 # init container (s5cmd uses path-style requests for a custom endpoint).
-# Plain name (no hash suffix): OpenObserve's checksum/config annotation rolls its pod
-# when the data changes.
+# OpenObserve's checksum/config annotation rolls its pod when this data changes.
 apiVersion: v1
 kind: ConfigMap
 metadata:
