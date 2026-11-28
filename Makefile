@@ -29,13 +29,13 @@ rollout-status = $(KUBECTL) -n $(1) get $(2) -o name | \
 	xargs -r -n1 $(KUBECTL) -n $(1) rollout status --timeout=$(TIMEOUT)
 
 .DEFAULT_GOAL := help
-.PHONY: help up cluster build load deploy-logging deploy-app reload ui chaos logs lag status test lint down clean purge
+.PHONY: help up cluster build load deploy-logging deploy-app reload ui chaos logs lag status test e2e lint down clean purge
 
 ##@ Lifecycle
 
 help: ## Show this help
 	@awk 'BEGIN {FS = ":.*## "} /^##@/ {printf "\n%s\n", substr($$0, 5)} \
-		/^[a-z-]+:.*## / {printf "  %-15s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
+		/^[a-z0-9-]+:.*## / {printf "  %-15s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
 
 up: cluster build load deploy-logging deploy-app ## Everything, in order: cluster, image, logging stack, app
 	@echo; echo "Ready. Run 'make ui' and open http://localhost:5080"
@@ -120,7 +120,13 @@ status: ## Pods in both namespaces
 test: ## gofmt check, go vet, unit tests (race detector)
 	@test -z "$$(gofmt -l .)" || { echo "gofmt needed:"; gofmt -l .; exit 1; }
 	go vet ./...
+	go vet -tags e2e ./e2e
 	go test -race ./...
+
+e2e: ## End-to-end checks on the running cluster: trace, stack traces, outage without loss, NetworkPolicies (~2-3 min)
+	$(MAKE) deploy-app APP_ARGS='--set serviceEnv.payments.ERROR_RATE=0.5'
+	@status=0; E2E_KUBE_CONTEXT=kind-$(CLUSTER) go test -tags e2e -count=1 -v -timeout 20m ./e2e || status=$$?; \
+	$(MAKE) deploy-app >/dev/null; exit $$status
 
 lint: $(KUBECONFORM) ## helm lint both charts and validate their rendered manifests with kubeconform
 	@for c in kachabazar logging; do \
