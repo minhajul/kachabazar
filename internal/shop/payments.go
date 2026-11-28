@@ -10,7 +10,6 @@ import (
 
 	"kachabazar/internal/fault"
 	"kachabazar/internal/httpx"
-	"kachabazar/internal/trace"
 )
 
 type payments struct {
@@ -57,7 +56,7 @@ func (p *payments) charge(w http.ResponseWriter, r *http.Request) {
 		}
 		prev, err := p.charges.wait(ctx, e)
 		if err != nil {
-			httpx.Error(w, http.StatusConflict, "charge_in_progress", "a charge with this key is in progress")
+			chargeInProgress(w)
 			return
 		}
 		if prev != nil {
@@ -89,7 +88,7 @@ func (p *payments) process(ctx context.Context, in chargeRequest) chargeOutcome 
 		return chargeOutcome{status: http.StatusBadGateway}
 	}
 
-	paymentID := "pay-" + trace.NewID()[:12]
+	paymentID := newID("pay-")
 	p.Log.InfoContext(ctx, "payment captured", "order_id", in.OrderID, "payment_id", paymentID,
 		"amount", in.Amount, "currency", in.Currency, "card_brand", brand, "card_last4", last4,
 		"processor_ms", httpx.Millis(waited))
@@ -107,12 +106,6 @@ func writeCharge(w http.ResponseWriter, out chargeOutcome) {
 	}
 }
 
-type refundRequest struct {
-	OrderID  string  `json:"order_id"`
-	Amount   float64 `json:"amount"`
-	Currency string  `json:"currency"`
-}
-
 type refundResponse struct {
 	RefundID string `json:"refund_id,omitempty"`
 	Status   string `json:"status"`
@@ -123,42 +116,35 @@ const (
 	refundStatusNothing  = "nothing_to_refund"
 )
 
+func chargeInProgress(w http.ResponseWriter) {
+	httpx.Error(w, http.StatusConflict, "charge_in_progress", "a charge with this key is in progress")
+}
+
 func (p *payments) refund(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
-	var in refundRequest
-	if err := httpx.DecodeJSON(w, r, &in); err != nil {
-		p.Log.WarnContext(ctx, "invalid refund request", "order_id", in.OrderID)
-		httpx.Error(w, http.StatusBadRequest, "bad_request", "request body must be JSON")
-		return
-	}
 	key := r.Header.Get(idempotencyHeader)
 	if key == "" {
-		key = in.OrderID
-	}
-	if key == "" {
-		p.Log.WarnContext(ctx, "invalid refund request", "order_id", in.OrderID)
-		httpx.Error(w, http.StatusBadRequest, "bad_request", idempotencyHeader+" or order_id required")
+		p.Log.WarnContext(ctx, "invalid refund request", "reason", "missing "+idempotencyHeader)
+		httpx.Error(w, http.StatusBadRequest, "bad_request", idempotencyHeader+" header required")
 		return
 	}
-	e, err := p.charges.settled(ctx, key)
-	if err != nil {
-		httpx.Error(w, http.StatusConflict, "charge_in_progress", "a charge with this key is in progress")
+	out, fresh, err := p.charges.refund(ctx, key, func() string { return newID("ref-") })
+	switch {
+	case err != nil:
+		chargeInProgress(w)
 		return
-	}
-	out, res := p.charges.refund(e, func() string { return "ref-" + trace.NewID()[:12] })
-	switch res {
-	case refundIssued:
-		p.Log.InfoContext(ctx, "payment refunded", "order_id", key, "payment_id", out.paymentID,
-			"refund_id", out.refundID, "amount", out.amount, "currency", out.currency)
-		httpx.WriteJSON(w, http.StatusOK, refundResponse{RefundID: out.refundID, Status: refundStatusRefunded})
-	case refundDuplicate:
-		p.Log.InfoContext(ctx, "duplicate refund ignored", "order_id", key, "payment_id", out.paymentID,
-			"refund_id", out.refundID)
-		httpx.WriteJSON(w, http.StatusOK, refundResponse{RefundID: out.refundID, Status: refundStatusRefunded})
-	default:
+	case out.refundID == "":
 		p.Log.InfoContext(ctx, "refund not needed", "order_id", key)
 		httpx.WriteJSON(w, http.StatusOK, refundResponse{Status: refundStatusNothing})
+		return
+	case fresh:
+		p.Log.InfoContext(ctx, "payment refunded", "order_id", key, "payment_id", out.paymentID,
+			"refund_id", out.refundID, "amount", out.amount, "currency", out.currency)
+	default:
+		p.Log.InfoContext(ctx, "duplicate refund ignored", "order_id", key, "payment_id", out.paymentID,
+			"refund_id", out.refundID)
 	}
+	httpx.WriteJSON(w, http.StatusOK, refundResponse{RefundID: out.refundID, Status: refundStatusRefunded})
 }
 
 func formatPanic(msg string, stack []byte) []byte {

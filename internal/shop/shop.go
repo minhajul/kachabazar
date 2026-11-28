@@ -17,6 +17,7 @@ import (
 	"kachabazar/internal/fault"
 	"kachabazar/internal/httpx"
 	"kachabazar/internal/logx"
+	"kachabazar/internal/trace"
 )
 
 type Deps struct {
@@ -72,6 +73,8 @@ func LogFormat(service string) logx.Format {
 	return logx.JSON
 }
 
+func newID(prefix string) string { return prefix + trace.NewID()[:12] }
+
 func postJSON(ctx context.Context, c *http.Client, url string, in, out any) (int, error) {
 	return postJSONKeyed(ctx, c, url, "", in, out)
 }
@@ -95,7 +98,6 @@ func postJSONKeyed(ctx context.Context, c *http.Client, url, key string, in, out
 	}
 	defer resp.Body.Close()
 	if out != nil {
-
 		_ = json.NewDecoder(io.LimitReader(resp.Body, httpx.MaxBodyBytes)).Decode(out)
 	} else {
 		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, httpx.MaxBodyBytes))

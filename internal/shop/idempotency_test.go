@@ -53,6 +53,18 @@ func findMsg(t *testing.T, raw, msg string) logLine {
 	return nil
 }
 
+func chargeUntil(t *testing.T, h http.Handler, want int) (string, map[string]string) {
+	t.Helper()
+	for i := range 50 {
+		k := fmt.Sprintf("ord-%d", i)
+		if code, body := postKeyed(t, h, "/charge", k, chargeBody(k)); code == want {
+			return k, body
+		}
+	}
+	t.Fatalf("never got charge status %d", want)
+	return "", nil
+}
+
 func postKeyed(t *testing.T, h http.Handler, path, key, body string) (int, map[string]string) {
 	t.Helper()
 	req := httptest.NewRequest(http.MethodPost, path, strings.NewReader(body))
@@ -88,18 +100,7 @@ func TestDuplicateChargeReturnsStoredOutcome(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			h, logs := paymentsService(t, tt.rate)
-			key, first := "", map[string]string(nil)
-			for i := range 50 {
-				k := fmt.Sprintf("ord-%d", i)
-				code, body := postKeyed(t, h, "/charge", k, chargeBody(k))
-				if code == tt.wantStatus {
-					key, first = k, body
-					break
-				}
-			}
-			if key == "" {
-				t.Fatalf("never got status %d", tt.wantStatus)
-			}
+			key, first := chargeUntil(t, h, tt.wantStatus)
 			processed := countMsg(t, logs.String(), tt.processMsg)
 
 			code, again := postKeyed(t, h, "/charge", key, chargeBody(key))
@@ -122,17 +123,7 @@ func TestDuplicateChargeReturnsStoredOutcome(t *testing.T) {
 
 func TestCrashedChargeIsRetried(t *testing.T) {
 	h, logs := paymentsService(t, 1)
-	key := ""
-	for i := range 50 {
-		k := fmt.Sprintf("ord-%d", i)
-		if code, _ := postKeyed(t, h, "/charge", k, chargeBody(k)); code == http.StatusBadGateway {
-			key = k
-			break
-		}
-	}
-	if key == "" {
-		t.Fatal("never got a processor crash")
-	}
+	key, _ := chargeUntil(t, h, http.StatusBadGateway)
 	attempts := func() int {
 		return countMsg(t, logs.String(), "card declined") + countMsg(t, logs.String(), "payment processor crashed")
 	}

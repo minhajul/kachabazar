@@ -84,11 +84,18 @@ func (s *idempotencyStore) finish(e *idemEntry, out *chargeOutcome) {
 	close(e.done)
 }
 
-func (s *idempotencyStore) wait(ctx context.Context, e *idemEntry) (*chargeOutcome, error) {
+func awaitDone(ctx context.Context, e *idemEntry) error {
 	select {
 	case <-e.done:
+		return nil
 	case <-ctx.Done():
-		return nil, ctx.Err()
+		return ctx.Err()
+	}
+}
+
+func (s *idempotencyStore) wait(ctx context.Context, e *idemEntry) (*chargeOutcome, error) {
+	if err := awaitDone(ctx, e); err != nil {
+		return nil, err
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -99,38 +106,24 @@ func (s *idempotencyStore) wait(ctx context.Context, e *idemEntry) (*chargeOutco
 	return &out, nil
 }
 
-func (s *idempotencyStore) settled(ctx context.Context, key string) (*idemEntry, error) {
+func (s *idempotencyStore) refund(ctx context.Context, key string, newID func() string) (out chargeOutcome, fresh bool, err error) {
 	s.mu.Lock()
 	e, ok := s.entries[key]
 	s.mu.Unlock()
 	if !ok {
-		return nil, nil
+		return chargeOutcome{}, false, nil
 	}
-	select {
-	case <-e.done:
-		return e, nil
-	case <-ctx.Done():
-		return nil, ctx.Err()
+	if err := awaitDone(ctx, e); err != nil {
+		return chargeOutcome{}, false, err
 	}
-}
-
-type refundResult int
-
-const (
-	refundNothing refundResult = iota
-	refundIssued
-	refundDuplicate
-)
-
-func (s *idempotencyStore) refund(e *idemEntry, newID func() string) (chargeOutcome, refundResult) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if e == nil || e.out == nil || e.out.status != http.StatusOK {
-		return chargeOutcome{}, refundNothing
+	if e.out == nil || e.out.status != http.StatusOK {
+		return chargeOutcome{}, false, nil
 	}
-	if e.out.refundID != "" {
-		return *e.out, refundDuplicate
+	if e.out.refundID == "" {
+		e.out.refundID = newID()
+		fresh = true
 	}
-	e.out.refundID = newID()
-	return *e.out, refundIssued
+	return *e.out, fresh, nil
 }

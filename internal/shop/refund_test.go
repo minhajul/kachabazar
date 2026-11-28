@@ -1,7 +1,6 @@
 package shop
 
 import (
-	"fmt"
 	"log/slog"
 	"net/http"
 	"testing"
@@ -11,22 +10,6 @@ import (
 	"kachabazar/internal/httpx"
 	"kachabazar/internal/logx"
 )
-
-func chargeUntil(t *testing.T, h http.Handler, want int) (string, map[string]string) {
-	t.Helper()
-	for i := range 50 {
-		k := fmt.Sprintf("ord-%d", i)
-		if code, body := postKeyed(t, h, "/charge", k, chargeBody(k)); code == want {
-			return k, body
-		}
-	}
-	t.Fatalf("never got charge status %d", want)
-	return "", nil
-}
-
-func refundBody(orderID string) string {
-	return fmt.Sprintf(`{"order_id":%q,"amount":85,"currency":"BDT"}`, orderID)
-}
 
 func TestRefund(t *testing.T) {
 	tests := []struct {
@@ -55,7 +38,7 @@ func TestRefund(t *testing.T) {
 			}
 			var refundIDs []string
 			for range tt.refunds {
-				code, body := postKeyed(t, h, "/refund", key, refundBody(key))
+				code, body := postKeyed(t, h, "/refund", key, "")
 				if code != http.StatusOK || body["status"] != tt.wantStatus {
 					t.Fatalf("refund = %d %v, want 200 status %s", code, body, tt.wantStatus)
 				}
@@ -106,7 +89,7 @@ func TestRefundWaitsForChargeInFlight(t *testing.T) {
 	}
 	done := make(chan result)
 	go func() {
-		code, body := postKeyed(t, h, "/refund", "ord-flight", refundBody("ord-flight"))
+		code, body := postKeyed(t, h, "/refund", "ord-flight", "")
 		done <- result{code, body}
 	}()
 	select {

@@ -131,7 +131,7 @@ func (g *gateway) chaos(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	burstID := "burst-" + trace.NewID()[:12]
+	burstID := newID("burst-")
 	g.Log.InfoContext(ctx, "chaos burst started", "burst_id", burstID, "lines", n, "rps", rps)
 
 	go g.emitBurst(trace.WithID(context.Background(), trace.FromContext(ctx)), burstID, n, rps)
