@@ -20,9 +20,9 @@ app.kubernetes.io/instance: {{ .Release.Name }}
 Data of the kachabazar-config ConfigMap (configmap.yaml renders it).
 */}}
 {{- define "kachabazar.configData" -}}
-ERROR_RATE: "0.05"
-LATENCY_MS: "200"
-LOG_LEVEL: info
+ERROR_RATE: {{ .Values.config.errorRate | quote }}
+LATENCY_MS: {{ .Values.config.latencyMs | quote }}
+LOG_LEVEL: {{ .Values.config.logLevel | quote }}
 {{- end }}
 
 {{/*
