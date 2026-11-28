@@ -1,4 +1,4 @@
-# kachabazar: Kubernetes logging lab
+# kachabazar: Kubernetes Log Pipeline
 
 A small, low-dependency lab for experimenting with a Kubernetes log pipeline:
 
