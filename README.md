@@ -52,8 +52,7 @@ disk. That fits an 8 GB laptop; give Docker Desktop or OrbStack at least 4 GB.
 ## Quick start
 
 You need Docker, `kubectl`, Helm 4 (tested with 4.3.2; 3.14+ should work), `make`, `curl` and
-Go 1.23+. `kind` is optional: without it, the Makefile installs the pinned v0.33.0 into `bin/`
-(kubeconform too, for `make lint`).
+Go 1.23+. The Makefile installs the pinned kind v0.33.0 and kubeconform into `bin/` on first use.
 
 ```sh
 make up    # kind cluster → image → helm install logging → helm install kachabazar (~5 min first run)
@@ -82,8 +81,8 @@ Run `make` to list every target. The ones you'll use most:
 |---|---|
 | `make deploy-app` / `make deploy-logging` | `helm upgrade --install` one chart and wait until it's ready (`APP_ARGS` / `LOGGING_ARGS` add flags) |
 | `make chaos N=50000 [RPS=5000]` | burst of N log lines from the gateway, tagged `burst_id` and `seq` (max 1,000,000 lines; max 2 bursts per pod at once) |
-| `make logs` / `make status` / `make lag` | tail app logs / list pods / Kafka consumer lag |
-| `make reload` | rebuild the image (tagged with the git commit) and roll the app onto it |
+| `make logs` / `make status` / `make lag` | tail app logs / list pods / Kafka consumer lag (`GROUP=` to pick another group) |
+| `make reload` | rebuild the image and roll the app onto it; the tag is the git commit, plus a hash of the diff when the tree is dirty |
 | `make test` / `make lint` | Go checks and unit tests / `helm lint` and kubeconform on both charts |
 | `make e2e` | end-to-end checks on the running cluster (~2–3 min, see [Automated checks](#automated-checks)) |
 | `make down` | delete the cluster and its volumes; keep images for a fast `make up` |
@@ -122,16 +121,16 @@ helm uninstall kachabazar -n kachabazar       # or: make down to drop the whole 
 | `config.latencyMs` | `"200"` | `LATENCY_MS`: simulated processing time |
 | `config.logLevel` | `info` | `LOG_LEVEL`; `debug` adds cache and stock lookups |
 | `serviceEnv.<service>.<VAR>` | `{}` | per-service env overrides, e.g. `serviceEnv.gateway.SELF_LOAD_RPS=20` |
-| `services` | gateway, orders, inventory, payments | one Deployment + Service each; `env` sets extra variables (gateway: `SELF_LOAD_RPS: "5"`); `sessionAffinity` (payments: `ClientIP`) |
+| `services` | gateway, orders, inventory, payments | one Deployment + Service each; `env` sets extra variables (gateway: `SELF_LOAD_RPS: "5"`); `ingressFrom` lists the callers its NetworkPolicy admits; `sessionAffinity` (payments: `ClientIP`) |
 | `replicas` | `2` | per service, spread across nodes |
 | `resources` | 20m/16Mi requests, 200m/64Mi limits | per pod; the memory limit also sets `GOMEMLIMIT` |
 | `image.repository` / `tag` / `pullPolicy` | `kachabazar` / `dev` / `IfNotPresent` | the locally built image; `make` passes the git-commit tag it loaded |
 | `preStopSleepSeconds` / `terminationGracePeriodSeconds` | `5` / `20` | drain time on rollouts; the sleep must stay below the grace period |
 | `podDisruptionBudget.enabled` / `minAvailable` | `true` / `1` | one PDB per service |
-| `networkPolicy.enabled` / `ingress` | `true` / see below | deny all ingress, then allow each service only from its callers |
+| `networkPolicy.enabled` | `true` | deny all ingress, then admit each service's `ingressFrom` |
 
-`networkPolicy.ingress` maps a service to the services allowed to call it: anyone (`"*"`) →
-gateway, gateway → orders, orders → inventory and payments.
+The default `ingressFrom` values: anyone (`"*"`) → gateway, gateway → orders, orders → inventory
+and payments. A service without `ingressFrom` accepts no traffic.
 
 `ERROR_RATE` is the probability of each service's own failure mode:
 
@@ -183,9 +182,10 @@ OpenObserve creates its root user on first start only, so set these before the f
 - **Fixed resource names**, not prefixed with the release name. DNS names such as
   `kafka-0.kafka-headless.logging.svc`, the PVC names and the queries below depend on them. So,
   one release of each chart per namespace.
-- **Setup Jobs per revision.** `kafka-create-topics-<revision>`,
-  `rustfs-create-bucket-<revision>` and `openobserve-setup-<revision>` run on every install or
-  upgrade; all are idempotent (the dashboard and alert are replaced by name, never duplicated).
+- **Setup Jobs.** `kafka-create-topics-<revision>` and `rustfs-create-bucket-<revision>` run on
+  every install or upgrade. `openobserve-setup-<hash>` is named by a hash of its files and pod
+  spec, so it runs only when the alert, dashboard or Job change. All are idempotent: the
+  OpenObserve objects are updated in place, keeping their IDs, URLs and alert state.
   - They are regular resources, not Helm hooks: OpenObserve's init container waits for the
     bucket, which a post-install hook would only create after `--wait` gave up.
   - They are labelled `app.kubernetes.io/component=setup-job`.
@@ -367,7 +367,8 @@ both came back as 20000 / 20002. Small bursts fit in the consumer's buffer, so l
     `payment captured` against confirmed orders.
 - **Lab-grade security.** NetworkPolicies limit who can talk to whom, but all traffic inside the
   cluster is plaintext (no TLS), and the collector runs as root (read-only root filesystem, no
-  capabilities) to read the root-owned container log files.
+  capabilities) to read the root-owned container log files. The alert's webhook destination
+  stores OpenObserve's root credentials; a real setup would give it an ingest-only user.
 - **Single replicas in the pipeline.** Kafka, OpenObserve, RustFS and the consumer run one pod
   each, so they have no PodDisruptionBudgets; draining a node pauses them (Kafka and the
   consumer's PersistentVolume buffer hold the data meanwhile).
@@ -398,7 +399,7 @@ both came back as 20000 / 20002. Small bursts fit in the consumer's buffer, so l
 |---|---|
 | `make test` | gofmt, `go vet`, unit tests with the race detector |
 | `make lint` | `helm lint` (including the values schemas) and kubeconform on both charts |
-| `make e2e` | against the running cluster, ~2–3 min (raises payments' error rate for the run, then restores it) |
+| `make e2e` | against the running cluster, ~2–3 min; changes nothing but a temporary OpenObserve outage |
 
 `make e2e` runs the Go tests in `e2e/` (build tag `e2e`):
 - a trace reaches all four services
@@ -422,7 +423,7 @@ e2e/                      end-to-end tests (make e2e)
 charts/kachabazar         Helm chart: the four services
 charts/logging            Helm chart: Fluent Bit, Kafka, OpenObserve, RustFS
   files/                  Fluent Bit collector and consumer configs
-  files/openobserve/      alert, destination, dashboard and the setup script
+  files/openobserve/      alert, destination, template, dashboard spec and the setup script
 deploy/kind-config.yaml   kind cluster (larger container log rotation for bursts)
 .github/dependabot.yml    weekly dependency updates
 ```
