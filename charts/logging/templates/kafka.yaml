@@ -41,6 +41,7 @@ metadata:
   labels:
     app.kubernetes.io/name: kafka
     {{- include "logging.labels" . | nindent 4 }}
+    app.kubernetes.io/version: {{ .Values.images.kafka.tag | quote }}
 spec:
   serviceName: kafka-headless
   replicas: 1

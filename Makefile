@@ -3,17 +3,27 @@ SHELL       := bash
 MAKEFLAGS   += --no-print-directory
 
 CLUSTER ?= kachabazar
-IMAGE   ?= kachabazar:dev
+IMAGE_REPO ?= kachabazar
+ifeq ($(origin TAG),undefined)
+TAG := $(shell git describe --always --dirty 2>/dev/null || echo dev)
+endif
+IMAGE := $(IMAGE_REPO):$(TAG)
+BIN   := $(CURDIR)/bin
+LOADED_TAG_FILE := $(BIN)/.loaded-tag
 TIMEOUT ?= 10m
 APP_ARGS     ?=
 LOGGING_ARGS ?=
 N       ?= 10000
 RPS     ?=
-KIND    ?= $(or $(shell command -v kind 2>/dev/null),go run sigs.k8s.io/kind@v0.33.0)
+KIND_VERSION        := v0.33.0
+KUBECONFORM_VERSION := v0.8.0
+KIND_BIN    := $(BIN)/kind-$(KIND_VERSION)
+KUBECONFORM := $(BIN)/kubeconform-$(KUBECONFORM_VERSION)
+KIND    ?= $(or $(shell command -v kind 2>/dev/null),$(KIND_BIN))
+KIND_DEP := $(filter $(BIN)/%,$(KIND))
 KUBECTL ?= kubectl --context kind-$(CLUSTER)
 HELM    ?= helm --kube-context kind-$(CLUSTER)
 HELM_UPGRADE = $(HELM) upgrade --install --create-namespace --reset-values --wait --wait-for-jobs --timeout $(TIMEOUT)
-KUBECONFORM ?= go run github.com/yannh/kubeconform/cmd/kubeconform@v0.8.0
 
 rollout-status = $(KUBECTL) -n $(1) get $(2) -o name | \
 	xargs -r -n1 $(KUBECTL) -n $(1) rollout status --timeout=$(TIMEOUT)
@@ -30,36 +40,38 @@ help: ## Show this help
 up: cluster build load deploy-logging deploy-app ## Everything, in order: cluster, image, logging stack, app
 	@echo; echo "Ready. Run 'make ui' and open http://localhost:5080"
 
-cluster: ## Create the kind cluster (1 control-plane + 2 workers); no-op if it exists
+cluster: $(KIND_DEP) ## Create the kind cluster (1 control-plane + 2 workers); no-op if it exists
 	@if $(KIND) get clusters 2>/dev/null | grep -qx '$(CLUSTER)'; then \
 		echo "kind cluster '$(CLUSTER)' already exists"; \
 	else \
 		$(KIND) create cluster --name $(CLUSTER) --config deploy/kind-config.yaml; \
 	fi
 
-build: ## Build the app image
-	docker build -t $(IMAGE) .
+build: ## Build the app image, tagged with the git commit (and :dev)
+	docker build -t $(IMAGE) -t $(IMAGE_REPO):dev .
 
-load: ## Load the app image into the kind nodes
-	$(KIND) load docker-image $(IMAGE) --name $(CLUSTER)
+load: $(KIND_DEP) ## Load the app image into the kind nodes
+	$(KIND) load docker-image $(IMAGE) $(IMAGE_REPO):dev --name $(CLUSTER)
+	@mkdir -p $(BIN) && echo '$(TAG)' > $(LOADED_TAG_FILE)
 
 deploy-logging: ## Install/upgrade the logging chart: RustFS, OpenObserve, Kafka, Fluent Bit (namespace logging)
 	$(HELM_UPGRADE) logging charts/logging -n logging $(LOGGING_ARGS)
 
 deploy-app: ## Install/upgrade the kachabazar chart: the four services (namespace kachabazar)
-	$(HELM_UPGRADE) kachabazar charts/kachabazar -n kachabazar $(APP_ARGS)
+	$(HELM_UPGRADE) kachabazar charts/kachabazar -n kachabazar \
+		--set image.tag=$$(cat $(LOADED_TAG_FILE) 2>/dev/null || echo dev) $(APP_ARGS)
 
-reload: build load ## Rebuild the image and restart the app pods on it
-	$(KUBECTL) -n kachabazar rollout restart deployment
-	$(call rollout-status,kachabazar,deployment)
+reload: build load deploy-app ## Rebuild the image and roll the app onto it
+	@case '$(TAG)' in *dirty*) $(KUBECTL) -n kachabazar rollout restart deployment && \
+		$(call rollout-status,kachabazar,deployment);; esac
 
-down: ## Delete the kind cluster (keeps images)
+down: $(KIND_DEP) ## Delete the kind cluster (keeps images)
 	$(KIND) delete cluster --name $(CLUSTER)
+	@rm -f $(LOADED_TAG_FILE)
 
-clean: ## Remove everything this project created: port-forwards, cluster + volumes, app image
+clean: down ## Remove everything this project created: port-forwards, cluster + volumes, app images
 	-pkill -f 'kubectl --context kind-$(CLUSTER) .*port-forward'
-	$(KIND) delete cluster --name $(CLUSTER)
-	-docker image rm $(IMAGE)
+	@docker image ls --format '{{.Repository}}:{{.Tag}}' $(IMAGE_REPO) | xargs -r docker image rm
 
 purge: clean ## clean + the third-party images this lab uses + unused Docker build cache (shared)
 	@{ helm template logging charts/logging -n logging | awk '$$1 == "image:" {gsub(/"/, "", $$2); print $$2}'; \
@@ -71,6 +83,7 @@ purge: clean ## clean + the third-party images this lab uses + unused Docker bui
 	done
 	@echo "Pruning unused Docker build cache (shared with other projects; it is only a cache)"
 	docker builder prune -f
+	rm -f $(KIND_BIN) $(KUBECONFORM)
 
 ##@ Use
 
@@ -109,8 +122,14 @@ test: ## gofmt check, go vet, unit tests (race detector)
 	go vet ./...
 	go test -race ./...
 
-lint: ## helm lint both charts and validate their rendered manifests with kubeconform
+lint: $(KUBECONFORM) ## helm lint both charts and validate their rendered manifests with kubeconform
 	@for c in kachabazar logging; do \
 		helm lint --quiet charts/$$c; \
 		printf '%-18s ' "charts/$$c"; helm template $$c charts/$$c -n $$c | $(KUBECONFORM) -strict -summary -; \
 	done
+
+$(KIND_BIN):
+	GOBIN=$(BIN) go install sigs.k8s.io/kind@$(KIND_VERSION) && mv $(BIN)/kind $@
+
+$(KUBECONFORM):
+	GOBIN=$(BIN) go install github.com/yannh/kubeconform/cmd/kubeconform@$(KUBECONFORM_VERSION) && mv $(BIN)/kubeconform $@

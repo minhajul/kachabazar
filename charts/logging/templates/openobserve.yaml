@@ -22,6 +22,7 @@ metadata:
   labels:
     app.kubernetes.io/name: openobserve
     {{- include "logging.labels" . | nindent 4 }}
+    app.kubernetes.io/version: {{ .Values.images.openobserve.tag | quote }}
 spec:
   serviceName: openobserve
   replicas: 1

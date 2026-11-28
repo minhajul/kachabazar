@@ -55,6 +55,7 @@ metadata:
   labels:
     app.kubernetes.io/name: fluent-bit
     {{- include "logging.labels" . | nindent 4 }}
+    app.kubernetes.io/version: {{ .Values.images.fluentBit.tag | quote }}
 spec:
   selector:
     matchLabels:
