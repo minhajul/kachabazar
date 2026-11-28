@@ -54,8 +54,10 @@ spec:
           env:
             - name: SERVICE
               value: {{ .name }}
-            {{- with .env }}
-            {{- toYaml . | nindent 12 }}
+            {{- $env := mergeOverwrite (deepCopy (.env | default dict)) (get $.Values.serviceEnv .name | default dict) }}
+            {{- range $k, $v := $env }}
+            - name: {{ $k }}
+              value: {{ $v | quote }}
             {{- end }}
             - name: GOMEMLIMIT
               valueFrom:

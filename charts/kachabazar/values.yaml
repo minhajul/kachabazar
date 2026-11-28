@@ -29,12 +29,17 @@ terminationGracePeriodSeconds: 20
 
 # One Deployment + Service per entry. `name` is the Deployment, Service,
 # container and SERVICE env name (OpenObserve queries filter on
-# kubernetes_container_name). `env` adds variables after SERVICE.
+# kubernetes_container_name). `env` adds variables after SERVICE (name: value).
 services:
   - name: gateway
     env:
-      - name: SELF_LOAD_RPS   # built-in traffic generator; 0 = off
-        value: "5"
+      SELF_LOAD_RPS: "5"      # built-in traffic generator; 0 = off
   - name: orders
   - name: inventory
   - name: payments
+
+# Per-service env overrides, merged over `services[].env`. Env vars win over the
+# shared ConfigMap, so this also overrides one service's config knob, e.g.
+#   make deploy-app APP_ARGS='--set serviceEnv.payments.ERROR_RATE=0.4'
+# A plain `make deploy-app` (or helm upgrade --reset-values) removes it again.
+serviceEnv: {}
