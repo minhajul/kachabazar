@@ -1,0 +1,13 @@
+# Tuning knobs shared by all four services (PORT and the *_URL settings use the
+# in-code defaults). Changing them rolls every pod via the checksum/config
+# annotation, or override one service:
+#   kubectl -n kachabazar set env deploy/payments ERROR_RATE=0.4
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: kachabazar-config
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "kachabazar.labels" . | nindent 4 }}
+data:
+  {{- include "kachabazar.configData" . | nindent 2 }}
