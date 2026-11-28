@@ -76,7 +76,7 @@ fluentBit:
     resources:
       requests: {cpu: 20m, memory: 48Mi}
       limits: {cpu: 500m, memory: 256Mi}
-    bufferSizeLimit: 2Gi
+    storage: 2Gi
     groupId: openobserve-sink
 
 jobs:

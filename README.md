@@ -346,7 +346,7 @@ both came back as 20000 / 20002. Small bursts fit in the consumer's buffer, so l
 - **Nothing in OpenObserve?** Check each hop in order:
   1. `kubectl -n logging logs ds/fluent-bit`
   2. `make lag`
-  3. `kubectl -n logging logs deploy/fluent-bit-consumer`
+  3. `kubectl -n logging logs sts/fluent-bit-consumer`
   4. `kubectl -n logging logs openobserve-0`
 
   Pods in the `logging` namespace are never shipped, so read their logs with `kubectl`.

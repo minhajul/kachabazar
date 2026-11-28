@@ -10,8 +10,25 @@ data:
   fluent-bit.yaml: |
     {{- include "logging.consumerConfig" . | nindent 4 }}
 ---
+apiVersion: v1
+kind: Service
+metadata:
+  name: fluent-bit-consumer
+  namespace: {{ .Release.Namespace }}
+  labels:
+    app.kubernetes.io/name: fluent-bit-consumer
+    {{- include "logging.labels" . | nindent 4 }}
+spec:
+  clusterIP: None
+  selector:
+    app.kubernetes.io/name: fluent-bit-consumer
+  ports:
+    - name: http
+      port: 2020
+      targetPort: http
+---
 apiVersion: apps/v1
-kind: Deployment
+kind: StatefulSet
 metadata:
   name: fluent-bit-consumer
   namespace: {{ .Release.Namespace }}
@@ -20,9 +37,8 @@ metadata:
     {{- include "logging.labels" . | nindent 4 }}
     app.kubernetes.io/version: {{ .Values.images.fluentBit.tag | quote }}
 spec:
+  serviceName: fluent-bit-consumer
   replicas: 1
-  strategy:
-    type: Recreate
   selector:
     matchLabels:
       app.kubernetes.io/name: fluent-bit-consumer
@@ -76,6 +92,11 @@ spec:
         - name: config
           configMap:
             name: fluent-bit-consumer
-        - name: buffer
-          emptyDir:
-            sizeLimit: {{ .Values.fluentBit.consumer.bufferSizeLimit }}
+  volumeClaimTemplates:
+    - metadata:
+        name: buffer
+      spec:
+        accessModes: [ReadWriteOnce]
+        resources:
+          requests:
+            storage: {{ .Values.fluentBit.consumer.storage }}
