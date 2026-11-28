@@ -118,8 +118,13 @@ fluentBit:
     # sum of the outputs' storage.total_limit_size in files/consumer.yaml.
     bufferSizeLimit: 2Gi
 
-# One-off setup Jobs.
+# One-off setup Jobs, named <job>-<release revision> (e.g. rustfs-create-bucket-3) and
+# labelled app.kubernetes.io/component=setup-job:
+#   kubectl -n logging wait --for=condition=complete job -l app.kubernetes.io/component=setup-job
 jobs:
+  # Finished Jobs (and their pods) are deleted this long after they complete or fail.
+  # Helm also deletes the previous revision's Jobs on upgrade.
+  ttlSecondsAfterFinished: 3600
   createBucket:
     resources:
       requests: {cpu: 10m, memory: 16Mi}

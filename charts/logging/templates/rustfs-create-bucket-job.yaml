@@ -1,14 +1,20 @@
 # Creates the {{ .Values.s3.bucket | quote }} bucket once RustFS answers. Idempotent.
+# A regular resource, not a Helm hook: a post-install hook would deadlock
+# `helm --wait`, because OpenObserve's wait-for-bucket init container waits for the
+# bucket this Job creates. The revision suffix gives every install/upgrade a fresh
+# Job (Job specs are immutable); Helm deletes the previous revision's Job.
 apiVersion: batch/v1
 kind: Job
 metadata:
-  name: rustfs-create-bucket
+  name: rustfs-create-bucket-{{ .Release.Revision }}
   namespace: {{ .Release.Namespace }}
   labels:
     app.kubernetes.io/name: rustfs
+    {{- include "logging.jobLabels" . | nindent 4 }}
     {{- include "logging.labels" . | nindent 4 }}
 spec:
   backoffLimit: 10
+  ttlSecondsAfterFinished: {{ .Values.jobs.ttlSecondsAfterFinished }}
   template:
     metadata:
       labels:

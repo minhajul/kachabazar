@@ -10,6 +10,15 @@ app.kubernetes.io/instance: {{ .Release.Name }}
 {{- end }}
 
 {{/*
+Stable label on the one-off setup Jobs (whose names carry the release revision), so
+callers can wait for them without knowing the revision:
+  kubectl -n <ns> wait --for=condition=complete job -l app.kubernetes.io/component=setup-job
+*/}}
+{{- define "logging.jobLabels" -}}
+app.kubernetes.io/component: setup-job
+{{- end }}
+
+{{/*
 Image reference from an images.<name> entry: {{ include "logging.image" .Values.images.kafka }}
 */}}
 {{- define "logging.image" -}}
