@@ -17,8 +17,10 @@ KIND    ?= $(or $(shell command -v kind 2>/dev/null),go run sigs.k8s.io/kind@v0.
 # Always target the lab cluster, never whatever context happens to be current.
 KUBECTL ?= kubectl --context kind-$(CLUSTER)
 HELM    ?= helm --kube-context kind-$(CLUSTER)
-# install/upgrade a chart and wait for its Deployments, StatefulSets, DaemonSets and Jobs
-HELM_UPGRADE = $(HELM) upgrade --install --create-namespace --wait --wait-for-jobs --timeout $(TIMEOUT)
+# install/upgrade a chart and wait for its Deployments, StatefulSets, DaemonSets and Jobs.
+# --reset-values: start from the chart defaults every time. Without it, an upgrade with
+# no new values silently reuses the previous release's, so one-off overrides would stick.
+HELM_UPGRADE = $(HELM) upgrade --install --create-namespace --reset-values --wait --wait-for-jobs --timeout $(TIMEOUT)
 KUBECONFORM ?= go run github.com/yannh/kubeconform/cmd/kubeconform@v0.8.0
 
 # rollout-status <namespace> <kind>: wait for every resource of that kind in the namespace.
