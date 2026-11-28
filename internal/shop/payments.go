@@ -24,6 +24,7 @@ func newPayments(d Deps) *payments {
 
 func (p *payments) routes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /charge", p.charge)
+	mux.HandleFunc("POST /refund", p.refund)
 }
 
 var cardBrands = []string{"visa", "mastercard", "amex", "bkash", "nagad"}
@@ -103,6 +104,60 @@ func writeCharge(w http.ResponseWriter, out chargeOutcome) {
 		httpx.Error(w, http.StatusPaymentRequired, "card_declined", "card was declined")
 	default:
 		httpx.Error(w, http.StatusBadGateway, "processor_error", "payment processor failure")
+	}
+}
+
+type refundRequest struct {
+	OrderID  string  `json:"order_id"`
+	Amount   float64 `json:"amount"`
+	Currency string  `json:"currency"`
+}
+
+type refundResponse struct {
+	RefundID string `json:"refund_id,omitempty"`
+	Status   string `json:"status"`
+}
+
+const (
+	refundStatusRefunded = "refunded"
+	refundStatusNothing  = "nothing_to_refund"
+)
+
+func (p *payments) refund(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+	var in refundRequest
+	if err := httpx.DecodeJSON(w, r, &in); err != nil {
+		p.Log.WarnContext(ctx, "invalid refund request", "order_id", in.OrderID)
+		httpx.Error(w, http.StatusBadRequest, "bad_request", "request body must be JSON")
+		return
+	}
+	key := r.Header.Get(idempotencyHeader)
+	if key == "" {
+		key = in.OrderID
+	}
+	if key == "" {
+		p.Log.WarnContext(ctx, "invalid refund request", "order_id", in.OrderID)
+		httpx.Error(w, http.StatusBadRequest, "bad_request", idempotencyHeader+" or order_id required")
+		return
+	}
+	e, err := p.charges.settled(ctx, key)
+	if err != nil {
+		httpx.Error(w, http.StatusConflict, "charge_in_progress", "a charge with this key is in progress")
+		return
+	}
+	out, res := p.charges.refund(e, func() string { return "ref-" + trace.NewID()[:12] })
+	switch res {
+	case refundIssued:
+		p.Log.InfoContext(ctx, "payment refunded", "order_id", key, "payment_id", out.paymentID,
+			"refund_id", out.refundID, "amount", out.amount, "currency", out.currency)
+		httpx.WriteJSON(w, http.StatusOK, refundResponse{RefundID: out.refundID, Status: refundStatusRefunded})
+	case refundDuplicate:
+		p.Log.InfoContext(ctx, "duplicate refund ignored", "order_id", key, "payment_id", out.paymentID,
+			"refund_id", out.refundID)
+		httpx.WriteJSON(w, http.StatusOK, refundResponse{RefundID: out.refundID, Status: refundStatusRefunded})
+	default:
+		p.Log.InfoContext(ctx, "refund not needed", "order_id", key)
+		httpx.WriteJSON(w, http.StatusOK, refundResponse{Status: refundStatusNothing})
 	}
 }
 
