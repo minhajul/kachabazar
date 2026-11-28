@@ -1,1 +1,132 @@
-# Values for the logging chart (phase 2: 1:1 port, nothing parameterised yet).
+# Values for the logging chart: Fluent Bit DaemonSet -> Kafka -> Fluent Bit consumer
+# -> OpenObserve -> RustFS (S3).
+#
+# Resource names are fixed (not prefixed with the release name): DNS names such as
+# kafka-0.kafka-headless.<namespace>.svc, the PVC names and the README queries depend
+# on them. Install one release per namespace:
+#   helm upgrade --install logging charts/logging -n logging --create-namespace
+
+# Every third-party image version, pinned in one place.
+images:
+  kafka:
+    repository: apache/kafka
+    tag: 4.4.0
+  fluentBit:
+    repository: fluent/fluent-bit
+    tag: 5.2.1
+  openobserve:
+    repository: public.ecr.aws/zinclabs/openobserve
+    tag: v1.2.0
+  rustfs:
+    repository: rustfs/rustfs
+    tag: 1.0.6
+  s5cmd:
+    repository: peakcom/s5cmd
+    tag: v2.3.0
+
+# DEV-ONLY credentials for the local kind lab. They are public in this repo.
+# Change every value below (or use existingSecret) before running this anywhere
+# that is not your laptop.
+credentials:
+  rustfs:
+    # Name of a Secret created outside Helm, with keys `access-key` and `secret-key`.
+    # When set, the chart renders no rustfs-credentials Secret and uses this one.
+    existingSecret: ""
+    # Used by RustFS (root user), the bucket Job, and OpenObserve's S3 client.
+    accessKey: kachabazar-dev
+    secretKey: kachabazar-dev-secret-CHANGE-ME
+  openobserve:
+    # Name of a Secret created outside Helm, with keys `ZO_ROOT_USER_EMAIL` and
+    # `ZO_ROOT_USER_PASSWORD` (loaded with envFrom). When set, the chart renders no
+    # openobserve-root Secret and uses this one.
+    existingSecret: ""
+    # OpenObserve root user: UI login and basic auth for the Fluent Bit consumer.
+    # OpenObserve creates the user on first start only; changing these later does
+    # not change the stored user.
+    rootEmail: admin@kachabazar.local
+    rootPassword: Kachabazar-dev-123
+
+# S3 client settings (the s3-client ConfigMap) shared by the bucket Job and
+# OpenObserve's wait-for-bucket init container; OpenObserve uses the same bucket and
+# region. The endpoint is the in-cluster rustfs Service.
+s3:
+  bucket: openobserve
+  region: us-east-1
+
+rustfs:
+  resources:
+    requests: {cpu: 50m, memory: 128Mi}
+    limits: {cpu: 500m, memory: 512Mi}
+  # Size of the data PVC (data-rustfs-0). volumeClaimTemplates are immutable:
+  # changing this on an existing StatefulSet makes the upgrade fail.
+  storage: 5Gi
+
+openobserve:
+  resources:
+    requests: {cpu: 100m, memory: 256Mi}
+    limits: {cpu: "1", memory: 1Gi}
+  # Size of the data PVC (data-openobserve-0): SQLite metadata, WAL and disk cache.
+  # Immutable on an existing StatefulSet (see rustfs.storage).
+  storage: 5Gi
+  # ZO_INGEST_ALLOWED_UPTO: accept events up to this many hours old so a long outage
+  # can still be replayed from the topic. Keep it >= kafka.topic.retentionHours.
+  # OpenObserve's default is 5h.
+  ingestAllowedUptoHours: 48
+  # ZO_DISK_CACHE_MAX_SIZE, in MB.
+  diskCacheMaxSizeMB: 512
+  # Init container that blocks until the rustfs-create-bucket Job has created the bucket.
+  waitForBucket:
+    resources:
+      requests: {cpu: 10m, memory: 16Mi}
+      limits: {cpu: 100m, memory: 64Mi}
+
+kafka:
+  # CLUSTER_ID: any base64url UUID; fixed so restarts reuse the volume. Changing it
+  # on an existing volume stops the broker from starting.
+  clusterId: 9cUxz2qtQTmVWhqtaqszBA
+  # KAFKA_HEAP_OPTS for the broker. Keep the heap well below resources.limits.memory
+  # (the page cache and direct buffers live outside the heap).
+  heapOpts: -Xms512m -Xmx512m
+  # Broker default retention (KAFKA_LOG_RETENTION_HOURS).
+  retentionHours: 48
+  resources:
+    requests: {cpu: 100m, memory: 640Mi}
+    limits: {cpu: "1", memory: 1Gi}
+  # Size of the data PVC (data-kafka-0). Immutable on an existing StatefulSet.
+  storage: 5Gi
+  # The logs.raw topic, created by the kafka-create-topics Job. The topic name is
+  # fixed: the Fluent Bit configs in files/ refer to it.
+  topic:
+    # Partitions can only be increased later, never decreased (--if-not-exists
+    # leaves an existing topic as it is).
+    partitions: 6
+    # retention.ms on the topic.
+    retentionHours: 48
+
+fluentBit:
+  # DaemonSet: container logs on every node -> Kafka. Config: files/collector.yaml.
+  collector:
+    resources:
+      requests: {cpu: 20m, memory: 48Mi}
+      limits: {cpu: 300m, memory: 256Mi}
+  # Deployment: Kafka -> OpenObserve. Config: files/consumer.yaml.
+  consumer:
+    resources:
+      requests: {cpu: 20m, memory: 48Mi}
+      limits: {cpu: 500m, memory: 256Mi}
+    # sizeLimit of the emptyDir that holds the filesystem buffer. Keep it above the
+    # sum of the outputs' storage.total_limit_size in files/consumer.yaml.
+    bufferSizeLimit: 2Gi
+
+# One-off setup Jobs.
+jobs:
+  createBucket:
+    resources:
+      requests: {cpu: 10m, memory: 16Mi}
+      limits: {cpu: 100m, memory: 64Mi}
+  createTopics:
+    # KAFKA_HEAP_OPTS for kafka-topics.sh.
+    heapOpts: -Xmx128m
+    resources:
+      requests: {cpu: 50m, memory: 128Mi}
+      limits: {cpu: 500m, memory: 384Mi}

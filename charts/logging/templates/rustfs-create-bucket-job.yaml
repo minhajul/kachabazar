@@ -1,4 +1,4 @@
-# Creates the "openobserve" bucket once RustFS answers. Idempotent.
+# Creates the {{ .Values.s3.bucket | quote }} bucket once RustFS answers. Idempotent.
 apiVersion: batch/v1
 kind: Job
 metadata:
@@ -24,7 +24,7 @@ spec:
           type: RuntimeDefault
       containers:
         - name: s5cmd
-          image: peakcom/s5cmd:v2.3.0
+          image: {{ include "logging.image" .Values.images.s5cmd }}
           command: ["/bin/sh", "-c"]
           args:
             - |
@@ -43,13 +43,12 @@ spec:
           env:
             - name: AWS_ACCESS_KEY_ID
               valueFrom:
-                secretKeyRef: {name: rustfs-credentials, key: access-key}
+                secretKeyRef: {name: {{ include "logging.rustfsSecretName" . }}, key: access-key}
             - name: AWS_SECRET_ACCESS_KEY
               valueFrom:
-                secretKeyRef: {name: rustfs-credentials, key: secret-key}
+                secretKeyRef: {name: {{ include "logging.rustfsSecretName" . }}, key: secret-key}
           resources:
-            requests: {cpu: 10m, memory: 16Mi}
-            limits: {cpu: 100m, memory: 64Mi}
+            {{- toYaml .Values.jobs.createBucket.resources | nindent 12 }}
           securityContext:
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true

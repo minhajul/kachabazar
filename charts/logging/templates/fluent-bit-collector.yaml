@@ -48,7 +48,7 @@ metadata:
     {{- include "logging.labels" . | nindent 4 }}
 data:
   fluent-bit.yaml: |
-    {{- .Files.Get "files/collector.yaml" | nindent 4 }}
+    {{- include "logging.collectorConfig" . | nindent 4 }}
 ---
 apiVersion: apps/v1
 kind: DaemonSet
@@ -70,6 +70,9 @@ spec:
     metadata:
       labels:
         app.kubernetes.io/name: fluent-bit
+      annotations:
+        # Rolls the DaemonSet when files/collector.yaml changes.
+        checksum/config: {{ include "logging.collectorConfig" . | sha256sum }}
     spec:
       serviceAccountName: fluent-bit
       enableServiceLinks: false
@@ -81,7 +84,7 @@ spec:
           type: RuntimeDefault
       containers:
         - name: fluent-bit
-          image: fluent/fluent-bit:5.2.1
+          image: {{ include "logging.image" .Values.images.fluentBit }}
           command: ["/fluent-bit/bin/fluent-bit", "-c", "/fluent-bit/etc/conf/fluent-bit.yaml"]
           env:
             - name: NODE_NAME
@@ -98,8 +101,7 @@ spec:
             initialDelaySeconds: 10
             periodSeconds: 20
           resources:
-            requests: {cpu: 20m, memory: 48Mi}
-            limits: {cpu: 300m, memory: 256Mi}
+            {{- toYaml .Values.fluentBit.collector.resources | nindent 12 }}
           securityContext:
             runAsUser: 0                 # container log files are root-owned (0640)
             allowPrivilegeEscalation: false

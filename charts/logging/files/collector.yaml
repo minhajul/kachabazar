@@ -1,3 +1,9 @@
+{{- /*
+  Fluent Bit collector (DaemonSet): container logs on every node -> Kafka topic logs.raw.
+  Rendered with `tpl` (templates/_helpers.tpl) only to insert the release namespace;
+  Fluent Bit's own ${VAR} / $TAG syntax passes through untouched. Do not use "{{"
+  for anything else here. This comment renders to nothing.
+*/ -}}
 service:
   flush: 1
   log_level: info
@@ -19,7 +25,7 @@ pipeline:
       tag: kube.*
       path: /var/log/containers/*.log
       # File names are <pod>_<namespace>_<container>-<id>.log; skip our own namespace.
-      exclude_path: /var/log/containers/*_logging_*.log
+      exclude_path: /var/log/containers/*_{{ .Release.Namespace }}_*.log
       # 1) re-join lines the container runtime split (CRI "P" partial lines).
       multiline.parser: cri
       db: /var/fluent-bit/state/tail-containers.db
@@ -91,7 +97,7 @@ pipeline:
   outputs:
     - name: kafka
       match: kube.*
-      brokers: kafka.logging.svc.cluster.local:9092
+      brokers: kafka.{{ .Release.Namespace }}.svc.cluster.local:9092
       topics: logs.raw
       format: json
       # Carry the original log time through Kafka; OpenObserve reads `_timestamp`.

@@ -48,7 +48,7 @@ spec:
           type: RuntimeDefault
       containers:
         - name: rustfs
-          image: rustfs/rustfs:1.0.6
+          image: {{ include "logging.image" .Values.images.rustfs }}
           env:
             - name: RUSTFS_VOLUMES
               value: /data
@@ -62,10 +62,10 @@ spec:
               value: warn
             - name: RUSTFS_ACCESS_KEY
               valueFrom:
-                secretKeyRef: {name: rustfs-credentials, key: access-key}
+                secretKeyRef: {name: {{ include "logging.rustfsSecretName" . }}, key: access-key}
             - name: RUSTFS_SECRET_KEY
               valueFrom:
-                secretKeyRef: {name: rustfs-credentials, key: secret-key}
+                secretKeyRef: {name: {{ include "logging.rustfsSecretName" . }}, key: secret-key}
           ports:
             - name: s3
               containerPort: 9000
@@ -79,8 +79,7 @@ spec:
             initialDelaySeconds: 15
             periodSeconds: 20
           resources:
-            requests: {cpu: 50m, memory: 128Mi}
-            limits: {cpu: 500m, memory: 512Mi}
+            {{- toYaml .Values.rustfs.resources | nindent 12 }}
           securityContext:
             allowPrivilegeEscalation: false
             capabilities:
@@ -100,4 +99,4 @@ spec:
         accessModes: [ReadWriteOnce]
         resources:
           requests:
-            storage: 5Gi
+            storage: {{ .Values.rustfs.storage }}

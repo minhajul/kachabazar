@@ -33,6 +33,9 @@ spec:
     metadata:
       labels:
         app.kubernetes.io/name: openobserve
+      annotations:
+        # Rolls the pod when the s3-client ConfigMap (loaded by wait-for-bucket) changes.
+        checksum/config: {{ include "logging.s3ClientData" . | sha256sum }}
     spec:
       automountServiceAccountToken: false
       enableServiceLinks: false
@@ -44,7 +47,7 @@ spec:
       initContainers:
         # Block until the rustfs-create-bucket Job has created the bucket.
         - name: wait-for-bucket
-          image: peakcom/s5cmd:v2.3.0
+          image: {{ include "logging.image" .Values.images.s5cmd }}
           command: ["/bin/sh", "-c"]
           args:
             - |
@@ -57,13 +60,12 @@ spec:
           env:
             - name: AWS_ACCESS_KEY_ID
               valueFrom:
-                secretKeyRef: {name: rustfs-credentials, key: access-key}
+                secretKeyRef: {name: {{ include "logging.rustfsSecretName" . }}, key: access-key}
             - name: AWS_SECRET_ACCESS_KEY
               valueFrom:
-                secretKeyRef: {name: rustfs-credentials, key: secret-key}
+                secretKeyRef: {name: {{ include "logging.rustfsSecretName" . }}, key: secret-key}
           resources:
-            requests: {cpu: 10m, memory: 16Mi}
-            limits: {cpu: 100m, memory: 64Mi}
+            {{- toYaml .Values.openobserve.waitForBucket.resources | nindent 12 }}
           securityContext:
             runAsUser: 65534
             runAsNonRoot: true
@@ -73,10 +75,10 @@ spec:
               drop: [ALL]
       containers:
         - name: openobserve
-          image: public.ecr.aws/zinclabs/openobserve:v1.2.0
+          image: {{ include "logging.image" .Values.images.openobserve }}
           envFrom:
             - secretRef:
-                name: openobserve-root   # ZO_ROOT_USER_EMAIL, ZO_ROOT_USER_PASSWORD
+                name: {{ include "logging.openobserveSecretName" . }}   # ZO_ROOT_USER_EMAIL, ZO_ROOT_USER_PASSWORD
           env:
             - name: ZO_HTTP_PORT
               value: "5080"
@@ -91,29 +93,29 @@ spec:
             - name: ZO_S3_PROVIDER
               value: s3
             - name: ZO_S3_SERVER_URL
-              value: http://rustfs.logging.svc.cluster.local:9000
+              value: {{ include "logging.s3Endpoint" . }}
             - name: ZO_S3_REGION_NAME
-              value: us-east-1
+              value: {{ .Values.s3.region | quote }}
             - name: ZO_S3_BUCKET_NAME
-              value: openobserve
+              value: {{ .Values.s3.bucket | quote }}
             - name: ZO_S3_FEATURE_FORCE_HOSTED_STYLE   # false = path-style requests
               value: "false"
             - name: ZO_S3_ACCESS_KEY
               valueFrom:
-                secretKeyRef: {name: rustfs-credentials, key: access-key}
+                secretKeyRef: {name: {{ include "logging.rustfsSecretName" . }}, key: access-key}
             - name: ZO_S3_SECRET_KEY
               valueFrom:
-                secretKeyRef: {name: rustfs-credentials, key: secret-key}
-            # Accept events up to 48h old (matches Kafka retention) so a long
-            # outage can still be replayed from the topic. Default is 5h.
+                secretKeyRef: {name: {{ include "logging.rustfsSecretName" . }}, key: secret-key}
+            # Accept events up to 48h old by default (matches Kafka retention) so a
+            # long outage can still be replayed from the topic. Default is 5h.
             - name: ZO_INGEST_ALLOWED_UPTO
-              value: "48"
+              value: {{ .Values.openobserve.ingestAllowedUptoHours | quote }}
             # Let match_all('<id>') hit the JSON trace_id field as well as the
             # raw `log` text of the plain-text inventory lines.
             - name: ZO_FEATURE_FULLTEXT_EXTRA_FIELDS
               value: trace_id
             - name: ZO_DISK_CACHE_MAX_SIZE      # MB
-              value: "512"
+              value: {{ .Values.openobserve.diskCacheMaxSizeMB | quote }}
             - name: ZO_TELEMETRY
               value: "false"
           ports:
@@ -128,8 +130,7 @@ spec:
             periodSeconds: 20
             failureThreshold: 5
           resources:
-            requests: {cpu: 100m, memory: 256Mi}
-            limits: {cpu: "1", memory: 1Gi}
+            {{- toYaml .Values.openobserve.resources | nindent 12 }}
           securityContext:
             allowPrivilegeEscalation: false
             capabilities:
@@ -144,4 +145,4 @@ spec:
         accessModes: [ReadWriteOnce]
         resources:
           requests:
-            storage: 5Gi
+            storage: {{ .Values.openobserve.storage }}

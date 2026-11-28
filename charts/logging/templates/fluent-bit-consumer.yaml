@@ -11,7 +11,7 @@ metadata:
     {{- include "logging.labels" . | nindent 4 }}
 data:
   fluent-bit.yaml: |
-    {{- .Files.Get "files/consumer.yaml" | nindent 4 }}
+    {{- include "logging.consumerConfig" . | nindent 4 }}
 ---
 apiVersion: apps/v1
 kind: Deployment
@@ -32,6 +32,9 @@ spec:
     metadata:
       labels:
         app.kubernetes.io/name: fluent-bit-consumer
+      annotations:
+        # Rolls the consumer when files/consumer.yaml changes.
+        checksum/config: {{ include "logging.consumerConfig" . | sha256sum }}
     spec:
       automountServiceAccountToken: false
       enableServiceLinks: false
@@ -45,11 +48,11 @@ spec:
           type: RuntimeDefault
       containers:
         - name: fluent-bit
-          image: fluent/fluent-bit:5.2.1
+          image: {{ include "logging.image" .Values.images.fluentBit }}
           command: ["/fluent-bit/bin/fluent-bit", "-c", "/fluent-bit/etc/conf/fluent-bit.yaml"]
           envFrom:
             - secretRef:
-                name: openobserve-root
+                name: {{ include "logging.openobserveSecretName" . }}
           ports:
             - name: http
               containerPort: 2020
@@ -61,8 +64,7 @@ spec:
             initialDelaySeconds: 10
             periodSeconds: 20
           resources:
-            requests: {cpu: 20m, memory: 48Mi}
-            limits: {cpu: 500m, memory: 256Mi}
+            {{- toYaml .Values.fluentBit.consumer.resources | nindent 12 }}
           securityContext:
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true
@@ -79,4 +81,4 @@ spec:
             name: fluent-bit-consumer
         - name: buffer
           emptyDir:
-            sizeLimit: 2Gi
+            sizeLimit: {{ .Values.fluentBit.consumer.bufferSizeLimit }}

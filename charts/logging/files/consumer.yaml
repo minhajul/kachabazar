@@ -1,3 +1,10 @@
+{{- /*
+  Fluent Bit consumer: Kafka logs.raw (group openobserve-sink) -> OpenObserve.
+  Streams: "kachabazar" (app namespace) and "kubernetes" (everything else).
+  Rendered with `tpl` (templates/_helpers.tpl) only to insert the release namespace;
+  Fluent Bit's own ${VAR} syntax passes through untouched. Do not use "{{" for
+  anything else here. This comment renders to nothing.
+*/ -}}
 service:
   flush: 1
   log_level: info
@@ -17,7 +24,7 @@ pipeline:
   inputs:
     - name: kafka
       tag: kafka.logs.raw
-      brokers: kafka.logging.svc.cluster.local:9092
+      brokers: kafka.{{ .Release.Namespace }}.svc.cluster.local:9092
       topics: logs.raw
       group_id: openobserve-sink
       client_id: fluent-bit-consumer
@@ -62,7 +69,7 @@ pipeline:
     # namespace kachabazar
     - name: http
       match: app.kachabazar
-      host: openobserve.logging.svc.cluster.local
+      host: openobserve.{{ .Release.Namespace }}.svc.cluster.local
       port: 5080
       uri: /api/default/kachabazar/_json
       format: json
@@ -75,7 +82,7 @@ pipeline:
     # everything else (kube-system, local-path-storage, ...)
     - name: http
       match: kafka.*
-      host: openobserve.logging.svc.cluster.local
+      host: openobserve.{{ .Release.Namespace }}.svc.cluster.local
       port: 5080
       uri: /api/default/kubernetes/_json
       format: json

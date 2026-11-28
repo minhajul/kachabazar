@@ -1,4 +1,7 @@
-# Creates logs.raw (6 partitions, 48h retention). Safe to re-run.
+{{- with .Values.kafka.topic }}
+# Creates logs.raw ({{ .partitions }} partitions, {{ .retentionHours }}h retention). Safe to re-run:
+# --if-not-exists leaves an existing topic (and its partitions/retention) as it is.
+{{- end }}
 apiVersion: batch/v1
 kind: Job
 metadata:
@@ -24,7 +27,7 @@ spec:
           type: RuntimeDefault
       containers:
         - name: create-topics
-          image: apache/kafka:4.4.0
+          image: {{ include "logging.image" .Values.images.kafka }}
           command: ["/bin/bash", "-c"]
           args:
             - |
@@ -33,17 +36,16 @@ spec:
               echo "waiting for $BOOTSTRAP ..."
               until $T --bootstrap-server "$BOOTSTRAP" --list >/dev/null 2>&1; do sleep 5; done
               $T --bootstrap-server "$BOOTSTRAP" --create --if-not-exists \
-                --topic logs.raw --partitions 6 --replication-factor 1 \
-                --config retention.ms=172800000
+                --topic logs.raw --partitions {{ int .Values.kafka.topic.partitions }} --replication-factor 1 \
+                --config retention.ms={{ mul .Values.kafka.topic.retentionHours 3600000 }}
               $T --bootstrap-server "$BOOTSTRAP" --describe --topic logs.raw
           env:
             - name: BOOTSTRAP
-              value: kafka.logging.svc.cluster.local:9092
+              value: kafka.{{ .Release.Namespace }}.svc.cluster.local:9092
             - name: KAFKA_HEAP_OPTS
-              value: -Xmx128m
+              value: {{ .Values.jobs.createTopics.heapOpts | quote }}
           resources:
-            requests: {cpu: 50m, memory: 128Mi}
-            limits: {cpu: 500m, memory: 384Mi}
+            {{- toYaml .Values.jobs.createTopics.resources | nindent 12 }}
           securityContext:
             allowPrivilegeEscalation: false
             capabilities:
