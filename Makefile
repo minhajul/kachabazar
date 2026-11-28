@@ -6,13 +6,19 @@ MAKEFLAGS   += --no-print-directory
 
 CLUSTER ?= kachabazar
 IMAGE   ?= kachabazar:dev
-TIMEOUT ?= 300s
+TIMEOUT ?= 10m
+# Extra helm flags, e.g. make deploy-app APP_ARGS='--set config.errorRate=0.4'
+APP_ARGS     ?=
+LOGGING_ARGS ?=
 N       ?= 10000# lines per chaos burst
 RPS     ?=# optional chaos rate limit (lines/s); empty = as fast as possible
 # Use an installed kind if present, otherwise run the pinned version via `go run`.
 KIND    ?= $(or $(shell command -v kind 2>/dev/null),go run sigs.k8s.io/kind@v0.33.0)
 # Always target the lab cluster, never whatever context happens to be current.
 KUBECTL ?= kubectl --context kind-$(CLUSTER)
+HELM    ?= helm --kube-context kind-$(CLUSTER)
+# install/upgrade a chart and wait for its Deployments, StatefulSets, DaemonSets and Jobs
+HELM_UPGRADE = $(HELM) upgrade --install --create-namespace --wait --wait-for-jobs --timeout $(TIMEOUT)
 KUBECONFORM ?= go run github.com/yannh/kubeconform/cmd/kubeconform@v0.8.0
 
 # rollout-status <namespace> <kind>: wait for every resource of that kind in the namespace.
@@ -44,17 +50,11 @@ build: ## Build the app image
 load: ## Load the app image into the kind nodes
 	$(KIND) load docker-image $(IMAGE) --name $(CLUSTER)
 
-deploy-logging: ## Deploy RustFS, OpenObserve, Kafka and Fluent Bit (namespace logging)
-	$(KUBECTL) apply -k deploy/logging
-	$(KUBECTL) -n logging wait --for=condition=complete --timeout=$(TIMEOUT) \
-		job/rustfs-create-bucket job/kafka-create-topics
-	$(call rollout-status,logging,statefulset)
-	$(call rollout-status,logging,daemonset)
-	$(call rollout-status,logging,deployment)
+deploy-logging: ## Install/upgrade the logging chart: RustFS, OpenObserve, Kafka, Fluent Bit (namespace logging)
+	$(HELM_UPGRADE) logging charts/logging -n logging $(LOGGING_ARGS)
 
-deploy-app: ## Deploy the four services (namespace kachabazar); also applies ConfigMap edits
-	$(KUBECTL) apply -k deploy/app
-	$(call rollout-status,kachabazar,deployment)
+deploy-app: ## Install/upgrade the kachabazar chart: the four services (namespace kachabazar)
+	$(HELM_UPGRADE) kachabazar charts/kachabazar -n kachabazar $(APP_ARGS)
 
 reload: build load ## Rebuild the image and restart the app pods on it
 	$(KUBECTL) -n kachabazar rollout restart deployment
@@ -69,7 +69,7 @@ clean: ## Remove everything this project created: port-forwards, cluster + volum
 	-docker image rm $(IMAGE)
 
 purge: clean ## clean + the third-party images this lab uses + unused Docker build cache (shared)
-	@{ kubectl kustomize deploy/logging | awk '$$1 == "image:" {print $$2}'; \
+	@{ helm template logging charts/logging -n logging | awk '$$1 == "image:" {gsub(/"/, "", $$2); print $$2}'; \
 	   awk '/image: &node/ {print $$3}' deploy/kind-config.yaml | sed 's/:[^@]*@/@/'; \
 	   awk '$$1 == "FROM" {for (i = 2; i <= NF; i++) if ($$i !~ /^--/) {print $$i; break}}' Dockerfile; \
 	 } | sort -u | while read -r img; do \
@@ -116,7 +116,8 @@ test: ## gofmt check, go vet, unit tests (race detector)
 	go vet ./...
 	go test -race ./...
 
-lint: ## Render both kustomizations and validate them with kubeconform
-	@for d in deploy/app deploy/logging; do \
-		printf '%-16s ' "$$d"; kubectl kustomize $$d | $(KUBECONFORM) -strict -summary -; \
+lint: ## helm lint both charts and validate their rendered manifests with kubeconform
+	@for c in kachabazar logging; do \
+		helm lint --quiet charts/$$c; \
+		printf '%-18s ' "charts/$$c"; helm template $$c charts/$$c -n $$c | $(KUBECONFORM) -strict -summary -; \
 	done
