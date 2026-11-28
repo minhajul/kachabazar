@@ -111,6 +111,7 @@ func (o *orders) create(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		o.downstreamFailed(w, r, log, "payments", chargeURL, err)
 		o.releaseStock(ctx, log, reservation)
+		o.refundPayment(ctx, log, refundRequest{OrderID: orderID, Amount: amount, Currency: currency})
 		return
 	}
 	switch {
@@ -147,6 +148,27 @@ func (o *orders) releaseStock(ctx context.Context, log *slog.Logger, res reserve
 		log.ErrorContext(ctx, "stock release failed", "target", "inventory", "downstream_status", status)
 	default:
 		log.InfoContext(ctx, "stock released", "reason", "payment_failed")
+	}
+}
+
+func (o *orders) refundPayment(ctx context.Context, log *slog.Logger, req refundRequest) {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), releaseTimeout)
+	defer cancel()
+	url := o.Cfg.PaymentsURL + "/refund"
+	log.InfoContext(ctx, "payment refund requested", "target", "payments", "amount", req.Amount, "currency", req.Currency)
+	var out refundResponse
+	status, err := postJSONKeyed(ctx, o.Client, url, req.OrderID, req, &out)
+	switch {
+	case err != nil:
+		log.ErrorContext(ctx, "refund failed", "target", "payments", "url", url, "error", err.Error())
+	case status >= 300:
+		log.ErrorContext(ctx, "refund failed", "target", "payments", "downstream_status", status)
+	case out.Status == refundStatusRefunded:
+		log.InfoContext(ctx, "payment refunded", "refund_id", out.RefundID, "amount", req.Amount, "currency", req.Currency)
+	case out.Status == refundStatusNothing:
+		log.InfoContext(ctx, "refund not needed")
+	default:
+		log.ErrorContext(ctx, "refund failed", "target", "payments", "error", "unexpected refund status "+out.Status)
 	}
 }
 

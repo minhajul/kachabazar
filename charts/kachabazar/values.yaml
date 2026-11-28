@@ -26,6 +26,7 @@ services:
   - name: orders
   - name: inventory
   - name: payments
+    sessionAffinity: ClientIP
 
 serviceEnv: {}
 
