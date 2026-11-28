@@ -1,6 +1,3 @@
-# Tuning knobs shared by all four services (PORT and the *_URL settings use the
-# in-code defaults). Changing them rolls every pod via the checksum/config
-# annotation. Override one service with values.serviceEnv instead.
 apiVersion: v1
 kind: ConfigMap
 metadata:

@@ -1,5 +1,4 @@
 # syntax=docker/dockerfile:1
-# Multi-stage build: static Go binary on distroless (no shell, nonroot, ~10 MB).
 
 FROM --platform=$BUILDPLATFORM golang:1.27.4-alpine AS build
 ARG TARGETOS

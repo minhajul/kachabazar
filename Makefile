@@ -1,5 +1,3 @@
-# kachabazar logging lab. `make` (or `make help`) lists the targets.
-
 SHELL       := bash
 .SHELLFLAGS := -eu -o pipefail -c
 MAKEFLAGS   += --no-print-directory
@@ -7,23 +5,16 @@ MAKEFLAGS   += --no-print-directory
 CLUSTER ?= kachabazar
 IMAGE   ?= kachabazar:dev
 TIMEOUT ?= 10m
-# Extra helm flags, e.g. make deploy-app APP_ARGS='--set config.errorRate=0.4'
 APP_ARGS     ?=
 LOGGING_ARGS ?=
-N       ?= 10000# lines per chaos burst
-RPS     ?=# optional chaos rate limit (lines/s); empty = as fast as possible
-# Use an installed kind if present, otherwise run the pinned version via `go run`.
+N       ?= 10000
+RPS     ?=
 KIND    ?= $(or $(shell command -v kind 2>/dev/null),go run sigs.k8s.io/kind@v0.33.0)
-# Always target the lab cluster, never whatever context happens to be current.
 KUBECTL ?= kubectl --context kind-$(CLUSTER)
 HELM    ?= helm --kube-context kind-$(CLUSTER)
-# install/upgrade a chart and wait for its Deployments, StatefulSets, DaemonSets and Jobs.
-# --reset-values: start from the chart defaults every time. Without it, an upgrade with
-# no new values silently reuses the previous release's, so one-off overrides would stick.
 HELM_UPGRADE = $(HELM) upgrade --install --create-namespace --reset-values --wait --wait-for-jobs --timeout $(TIMEOUT)
 KUBECONFORM ?= go run github.com/yannh/kubeconform/cmd/kubeconform@v0.8.0
 
-# rollout-status <namespace> <kind>: wait for every resource of that kind in the namespace.
 rollout-status = $(KUBECTL) -n $(1) get $(2) -o name | \
 	xargs -r -n1 $(KUBECTL) -n $(1) rollout status --timeout=$(TIMEOUT)
 

@@ -1,4 +1,3 @@
-# Fluent Bit DaemonSet: container logs on every node -> Kafka topic logs.raw.
 apiVersion: v1
 kind: ServiceAccount
 metadata:
@@ -16,7 +15,6 @@ metadata:
     app.kubernetes.io/name: fluent-bit
     {{- include "logging.labels" . | nindent 4 }}
 rules:
-  # kubernetes filter: pod labels / metadata lookups.
   - apiGroups: [""]
     resources: [pods, namespaces]
     verbs: [get, list, watch]
@@ -37,7 +35,6 @@ subjects:
     name: fluent-bit
     namespace: {{ .Release.Namespace }}
 ---
-# Pipeline config: files/collector.yaml (comments there explain the routing).
 apiVersion: v1
 kind: ConfigMap
 metadata:
@@ -71,14 +68,13 @@ spec:
       labels:
         app.kubernetes.io/name: fluent-bit
       annotations:
-        # Rolls the DaemonSet when files/collector.yaml changes.
         checksum/config: {{ include "logging.collectorConfig" . | sha256sum }}
     spec:
       serviceAccountName: fluent-bit
       enableServiceLinks: false
       terminationGracePeriodSeconds: 30
       tolerations:
-        - operator: Exists          # run on every node, control-plane included
+        - operator: Exists
       securityContext:
         seccompProfile:
           type: RuntimeDefault
@@ -103,7 +99,7 @@ spec:
           resources:
             {{- toYaml .Values.fluentBit.collector.resources | nindent 12 }}
           securityContext:
-            runAsUser: 0                 # container log files are root-owned (0640)
+            runAsUser: 0
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true
             capabilities:
@@ -123,7 +119,6 @@ spec:
         - name: varlog
           hostPath:
             path: /var/log
-        # Tail offsets DB + filesystem buffer; on the node so it survives pod restarts.
         - name: state
           hostPath:
             path: /var/fluent-bit/state

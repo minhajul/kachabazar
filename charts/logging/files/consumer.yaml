@@ -1,10 +1,3 @@
-{{- /*
-  Fluent Bit consumer: Kafka logs.raw (group openobserve-sink) -> OpenObserve.
-  Streams: "kachabazar" (app namespace) and "kubernetes" (everything else).
-  Rendered with `tpl` (templates/_helpers.tpl) only to insert the release namespace;
-  Fluent Bit's own ${VAR} syntax passes through untouched. Do not use "{{" for
-  anything else here. This comment renders to nothing.
-*/ -}}
 service:
   flush: 1
   log_level: info
@@ -16,7 +9,6 @@ service:
   storage.sync: normal
   storage.backlog.mem_limit: 16M
   storage.max_chunks_up: 32
-  # Retry backoff: 2s doubling, capped at 30s.
   scheduler.base: 2
   scheduler.cap: 30
 
@@ -28,19 +20,13 @@ pipeline:
       topics: logs.raw
       group_id: openobserve-sink
       client_id: fluent-bit-consumer
-      format: json                       # parse each message into `payload`
+      format: json
       poll_ms: 100
       rdkafka.auto.offset.reset: earliest
-      # Offsets are committed once records are in Fluent Bit's (filesystem) buffer.
-      # If OpenObserve is down the buffer fills, the input pauses, and the
-      # backlog simply waits in Kafka.
       storage.type: filesystem
       storage.pause_on_chunks_overlimit: on
 
   filters:
-    # {topic, partition, offset, error, key, payload:{...}} -> {...original record...}
-    # Strip the envelope first: lifting first would mix its `error`/`key` with
-    # the app's own fields of the same name, and `remove` would delete both.
     - name: modify
       match: kafka.*
       rename:
@@ -54,10 +40,6 @@ pipeline:
       match: kafka.*
       operation: lift
       nested_under: payload
-    # Route the app namespace to its own stream. Other workloads (etcd, CoreDNS,
-    # ...) use the same field names with different types (etcd's numeric
-    # trace_id vs our string trace_id), and mixed types in one stream break
-    # queries. Re-emitted app.* records skip the kafka.* filters above.
     - name: rewrite_tag
       match: kafka.*
       rule: $kubernetes['namespace_name'] ^kachabazar$ app.kachabazar false
@@ -66,27 +48,25 @@ pipeline:
       emitter_mem_buf_limit: 32M
 
   outputs:
-    # namespace kachabazar
     - name: http
       match: app.kachabazar
       host: openobserve.{{ .Release.Namespace }}.svc.cluster.local
       port: 5080
       uri: /api/default/kachabazar/_json
       format: json
-      json_date_key: false               # keep the collector's original `_timestamp`
+      json_date_key: false
       compress: gzip
       http_user: ${ZO_ROOT_USER_EMAIL}
       http_passwd: ${ZO_ROOT_USER_PASSWORD}
       retry_limit: no_limits
       storage.total_limit_size: 1G
-    # everything else (kube-system, local-path-storage, ...)
     - name: http
       match: kafka.*
       host: openobserve.{{ .Release.Namespace }}.svc.cluster.local
       port: 5080
       uri: /api/default/kubernetes/_json
       format: json
-      json_date_key: false               # keep the collector's original `_timestamp`
+      json_date_key: false
       compress: gzip
       http_user: ${ZO_ROOT_USER_EMAIL}
       http_passwd: ${ZO_ROOT_USER_PASSWORD}

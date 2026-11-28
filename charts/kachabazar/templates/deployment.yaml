@@ -31,21 +31,21 @@ spec:
       enableServiceLinks: false
       terminationGracePeriodSeconds: {{ $.Values.terminationGracePeriodSeconds }}
       securityContext:
-        runAsNonRoot: true            # the image runs as numeric UID 65532
+        runAsNonRoot: true
         seccompProfile:
           type: RuntimeDefault
       topologySpreadConstraints:
         - maxSkew: 1
           topologyKey: kubernetes.io/hostname
           whenUnsatisfiable: DoNotSchedule
-          nodeTaintsPolicy: Honor          # ignore the tainted control-plane node
-          matchLabelKeys: [pod-template-hash]  # spread each rollout's pods independently
+          nodeTaintsPolicy: Honor
+          matchLabelKeys: [pod-template-hash]
           labelSelector:
             matchLabels:
               app.kubernetes.io/name: kachabazar
               app.kubernetes.io/component: {{ .name }}
       containers:
-        - name: {{ .name }}               # OpenObserve queries use kubernetes_container_name
+        - name: {{ .name }}
           image: "{{ $.Values.image.repository }}:{{ $.Values.image.tag | default $.Chart.AppVersion }}"
           imagePullPolicy: {{ $.Values.image.pullPolicy }}
           envFrom:
@@ -67,8 +67,6 @@ spec:
             - name: http
               containerPort: 8080
           lifecycle:
-            # Keep serving while the endpoint removal propagates to kube-proxy;
-            # SIGTERM (and the app's graceful Shutdown) only follows the sleep.
             preStop:
               sleep:
                 seconds: {{ $.Values.preStopSleepSeconds }}

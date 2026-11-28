@@ -1,8 +1,3 @@
-# Creates the {{ .Values.s3.bucket | quote }} bucket once RustFS answers. Idempotent.
-# A regular resource, not a Helm hook: a post-install hook would deadlock
-# `helm --wait`, because OpenObserve's wait-for-bucket init container waits for the
-# bucket this Job creates. The revision suffix gives every install/upgrade a fresh
-# Job (Job specs are immutable); Helm deletes the previous revision's Job.
 apiVersion: batch/v1
 kind: Job
 metadata:
@@ -45,7 +40,7 @@ spec:
               /s5cmd ls
           envFrom:
             - configMapRef:
-                name: s3-client          # BUCKET, S3_ENDPOINT_URL, AWS_REGION
+                name: s3-client
           env:
             - name: AWS_ACCESS_KEY_ID
               valueFrom:

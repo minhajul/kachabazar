@@ -1,6 +1,3 @@
-# Fluent Bit consumer: Kafka logs.raw (group openobserve-sink) -> OpenObserve.
-# Streams: "kachabazar" (app namespace) and "kubernetes" (everything else).
-# Pipeline config: files/consumer.yaml.
 apiVersion: v1
 kind: ConfigMap
 metadata:
@@ -33,7 +30,6 @@ spec:
       labels:
         app.kubernetes.io/name: fluent-bit-consumer
       annotations:
-        # Rolls the consumer when files/consumer.yaml changes.
         checksum/config: {{ include "logging.consumerConfig" . | sha256sum }}
     spec:
       automountServiceAccountToken: false

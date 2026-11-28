@@ -1,18 +1,13 @@
-# Image shared by all four services (built locally and loaded with `make load`).
 image:
   repository: kachabazar
   tag: dev
   pullPolicy: IfNotPresent
 
-# Tuning knobs shared by all four services, rendered into the kachabazar-config
-# ConfigMap (PORT and the *_URL settings use the in-code defaults). Changing any
-# of them rolls every pod through the checksum/config annotation.
 config:
-  errorRate: "0.05"   # ERROR_RATE: fraction of requests that fail
-  latencyMs: "200"    # LATENCY_MS: injected latency
-  logLevel: info      # LOG_LEVEL
+  errorRate: "0.05"
+  latencyMs: "200"
+  logLevel: info
 
-# Settings shared by every service's Deployment.
 replicas: 2
 resources:
   requests:
@@ -20,26 +15,16 @@ resources:
     memory: 16Mi
   limits:
     cpu: 200m
-    memory: 64Mi          # also sets GOMEMLIMIT
-# Keep serving while the endpoint removal propagates to kube-proxy; SIGTERM
-# (and the app's graceful Shutdown) only follows the sleep. The sleep counts
-# against terminationGracePeriodSeconds, so it must stay below it.
+    memory: 64Mi
 preStopSleepSeconds: 5
 terminationGracePeriodSeconds: 20
 
-# One Deployment + Service per entry. `name` is the Deployment, Service,
-# container and SERVICE env name (OpenObserve queries filter on
-# kubernetes_container_name). `env` adds variables after SERVICE (name: value).
 services:
   - name: gateway
     env:
-      SELF_LOAD_RPS: "5"      # built-in traffic generator; 0 = off
+      SELF_LOAD_RPS: "5"
   - name: orders
   - name: inventory
   - name: payments
 
-# Per-service env overrides, merged over `services[].env`. Env vars win over the
-# shared ConfigMap, so this also overrides one service's config knob, e.g.
-#   make deploy-app APP_ARGS='--set serviceEnv.payments.ERROR_RATE=0.4'
-# A plain `make deploy-app` (or helm upgrade --reset-values) removes it again.
 serviceEnv: {}

@@ -1,4 +1,3 @@
-# OpenObserve: single node ("local mode") with SQLite metadata, data in RustFS (S3).
 apiVersion: v1
 kind: Service
 metadata:
@@ -34,7 +33,6 @@ spec:
       labels:
         app.kubernetes.io/name: openobserve
       annotations:
-        # Rolls the pod when the s3-client ConfigMap (loaded by wait-for-bucket) changes.
         checksum/config: {{ include "logging.s3ClientData" . | sha256sum }}
     spec:
       automountServiceAccountToken: false
@@ -45,7 +43,6 @@ spec:
         seccompProfile:
           type: RuntimeDefault
       initContainers:
-        # Block until the rustfs-create-bucket Job has created the bucket.
         - name: wait-for-bucket
           image: {{ include "logging.image" .Values.images.s5cmd }}
           command: ["/bin/sh", "-c"]
@@ -56,7 +53,7 @@ spec:
               echo "bucket is ready"
           envFrom:
             - configMapRef:
-                name: s3-client          # BUCKET, S3_ENDPOINT_URL, AWS_REGION
+                name: s3-client
           env:
             - name: AWS_ACCESS_KEY_ID
               valueFrom:
@@ -78,16 +75,14 @@ spec:
           image: {{ include "logging.image" .Values.images.openobserve }}
           envFrom:
             - secretRef:
-                name: {{ include "logging.openobserveSecretName" . }}   # ZO_ROOT_USER_EMAIL, ZO_ROOT_USER_PASSWORD
+                name: {{ include "logging.openobserveSecretName" . }}
           env:
             - name: ZO_HTTP_PORT
               value: "5080"
-            # Local (single-node) mode: SQLite metadata + in-memory queue, no NATS/Postgres.
             - name: ZO_LOCAL_MODE
               value: "true"
             - name: ZO_DATA_DIR
               value: /data
-            # ...but keep the parquet data in RustFS instead of local disk.
             - name: ZO_LOCAL_MODE_STORAGE
               value: s3
             - name: ZO_S3_PROVIDER
@@ -98,7 +93,7 @@ spec:
               value: {{ .Values.s3.region | quote }}
             - name: ZO_S3_BUCKET_NAME
               value: {{ .Values.s3.bucket | quote }}
-            - name: ZO_S3_FEATURE_FORCE_HOSTED_STYLE   # false = path-style requests
+            - name: ZO_S3_FEATURE_FORCE_HOSTED_STYLE
               value: "false"
             - name: ZO_S3_ACCESS_KEY
               valueFrom:
@@ -106,15 +101,11 @@ spec:
             - name: ZO_S3_SECRET_KEY
               valueFrom:
                 secretKeyRef: {name: {{ include "logging.rustfsSecretName" . }}, key: secret-key}
-            # Accept events up to 48h old by default (matches Kafka retention) so a
-            # long outage can still be replayed from the topic. Default is 5h.
             - name: ZO_INGEST_ALLOWED_UPTO
               value: {{ .Values.openobserve.ingestAllowedUptoHours | quote }}
-            # Let match_all('<id>') hit the JSON trace_id field as well as the
-            # raw `log` text of the plain-text inventory lines.
             - name: ZO_FEATURE_FULLTEXT_EXTRA_FIELDS
               value: trace_id
-            - name: ZO_DISK_CACHE_MAX_SIZE      # MB
+            - name: ZO_DISK_CACHE_MAX_SIZE
               value: {{ .Values.openobserve.diskCacheMaxSizeMB | quote }}
             - name: ZO_TELEMETRY
               value: "false"

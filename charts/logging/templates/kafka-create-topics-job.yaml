@@ -1,9 +1,5 @@
 {{- with .Values.kafka.topic }}
-# Creates logs.raw ({{ .partitions }} partitions, {{ .retentionHours }}h retention). Safe to re-run:
-# --if-not-exists leaves an existing topic (and its partitions/retention) as it is.
 {{- end }}
-# A regular, revision-suffixed resource rather than a Helm hook; see
-# rustfs-create-bucket-job.yaml.
 apiVersion: batch/v1
 kind: Job
 metadata:

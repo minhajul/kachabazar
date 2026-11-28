@@ -1,5 +1,3 @@
-# kind v0.33.0 — 1 control-plane + 2 workers.
-# Usage: kind create cluster --config deploy/kind-config.yaml
 kind: Cluster
 apiVersion: kind.x-k8s.io/v1alpha4
 name: kachabazar
@@ -11,8 +9,6 @@ nodes:
   - role: worker
     image: *node
 kubeadmConfigPatches:
-  # Bigger container log files: `make chaos` can write ~1M lines quickly, and the
-  # default 10Mi rotation could rotate files away before Fluent Bit reads them.
   - |
     kind: KubeletConfiguration
     containerLogMaxSize: 50Mi
