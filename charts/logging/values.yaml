@@ -1,3 +1,10 @@
+clusterDomain: cluster.local
+
+pipeline:
+  appNamespace: kachabazar
+  appStream: kachabazar
+  defaultStream: kubernetes
+
 images:
   kafka:
     repository: apache/kafka
@@ -56,6 +63,7 @@ kafka:
     limits: {cpu: "1", memory: 1Gi}
   storage: 5Gi
   topic:
+    name: logs.raw
     partitions: 6
     retentionHours: 48
 
@@ -69,6 +77,7 @@ fluentBit:
       requests: {cpu: 20m, memory: 48Mi}
       limits: {cpu: 500m, memory: 256Mi}
     bufferSizeLimit: 2Gi
+    groupId: openobserve-sink
 
 jobs:
   ttlSecondsAfterFinished: 3600

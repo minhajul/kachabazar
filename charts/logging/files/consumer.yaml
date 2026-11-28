@@ -15,10 +15,10 @@ service:
 pipeline:
   inputs:
     - name: kafka
-      tag: kafka.logs.raw
-      brokers: kafka.{{ .Release.Namespace }}.svc.cluster.local:9092
-      topics: logs.raw
-      group_id: openobserve-sink
+      tag: kafka.{{ .Values.kafka.topic.name }}
+      brokers: kafka.{{ .Release.Namespace }}.svc.{{ .Values.clusterDomain }}:9092
+      topics: {{ .Values.kafka.topic.name }}
+      group_id: {{ .Values.fluentBit.consumer.groupId }}
       client_id: fluent-bit-consumer
       format: json
       poll_ms: 100
@@ -42,17 +42,17 @@ pipeline:
       nested_under: payload
     - name: rewrite_tag
       match: kafka.*
-      rule: $kubernetes['namespace_name'] ^kachabazar$ app.kachabazar false
-      emitter_name: route_kachabazar
+      rule: $kubernetes['namespace_name'] ^{{ .Values.pipeline.appNamespace }}$ app.{{ .Values.pipeline.appNamespace }} false
+      emitter_name: route_{{ .Values.pipeline.appNamespace }}
       emitter_storage.type: filesystem
       emitter_mem_buf_limit: 32M
 
   outputs:
     - name: http
-      match: app.kachabazar
-      host: openobserve.{{ .Release.Namespace }}.svc.cluster.local
+      match: app.{{ .Values.pipeline.appNamespace }}
+      host: openobserve.{{ .Release.Namespace }}.svc.{{ .Values.clusterDomain }}
       port: 5080
-      uri: /api/default/kachabazar/_json
+      uri: /api/default/{{ .Values.pipeline.appStream }}/_json
       format: json
       json_date_key: false
       compress: gzip
@@ -62,9 +62,9 @@ pipeline:
       storage.total_limit_size: 1G
     - name: http
       match: kafka.*
-      host: openobserve.{{ .Release.Namespace }}.svc.cluster.local
+      host: openobserve.{{ .Release.Namespace }}.svc.{{ .Values.clusterDomain }}
       port: 5080
-      uri: /api/default/kubernetes/_json
+      uri: /api/default/{{ .Values.pipeline.defaultStream }}/_json
       format: json
       json_date_key: false
       compress: gzip

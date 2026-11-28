@@ -21,7 +21,7 @@ app.kubernetes.io/component: setup-job
 {{- end }}
 
 {{- define "logging.s3Endpoint" -}}
-http://rustfs.{{ .Release.Namespace }}.svc.cluster.local:9000
+http://rustfs.{{ .Release.Namespace }}.svc.{{ .Values.clusterDomain }}:9000
 {{- end }}
 
 {{- define "logging.s3ClientData" -}}

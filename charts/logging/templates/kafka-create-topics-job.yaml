@@ -36,12 +36,12 @@ spec:
               echo "waiting for $BOOTSTRAP ..."
               until $T --bootstrap-server "$BOOTSTRAP" --list >/dev/null 2>&1; do sleep 5; done
               $T --bootstrap-server "$BOOTSTRAP" --create --if-not-exists \
-                --topic logs.raw --partitions {{ int .Values.kafka.topic.partitions }} --replication-factor 1 \
+                --topic {{ .Values.kafka.topic.name }} --partitions {{ int .Values.kafka.topic.partitions }} --replication-factor 1 \
                 --config retention.ms={{ mul .Values.kafka.topic.retentionHours 3600000 }}
-              $T --bootstrap-server "$BOOTSTRAP" --describe --topic logs.raw
+              $T --bootstrap-server "$BOOTSTRAP" --describe --topic {{ .Values.kafka.topic.name }}
           env:
             - name: BOOTSTRAP
-              value: kafka.{{ .Release.Namespace }}.svc.cluster.local:9092
+              value: kafka.{{ .Release.Namespace }}.svc.{{ .Values.clusterDomain }}:9092
             - name: KAFKA_HEAP_OPTS
               value: {{ .Values.jobs.createTopics.heapOpts | quote }}
           resources:
