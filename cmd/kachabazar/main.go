@@ -1,5 +1,3 @@
-// Command kachabazar runs one of the four fake e-commerce services
-// (gateway | orders | inventory | payments), selected by the SERVICE env var.
 package main
 
 import (
