@@ -1,0 +1,43 @@
+{{- if .Values.networkPolicy.enabled }}
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny-ingress
+  namespace: {{ .Release.Namespace }}
+  labels:
+    app.kubernetes.io/name: kachabazar
+    {{- include "kachabazar.labels" . | nindent 4 }}
+spec:
+  podSelector: {}
+  policyTypes: [Ingress]
+{{- range $svc, $from := .Values.networkPolicy.ingress }}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ $svc }}-ingress
+  namespace: {{ $.Release.Namespace }}
+  labels:
+    app.kubernetes.io/name: kachabazar
+    app.kubernetes.io/component: {{ $svc }}
+    {{- include "kachabazar.labels" $ | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: kachabazar
+      app.kubernetes.io/component: {{ $svc }}
+  policyTypes: [Ingress]
+  ingress:
+    - ports:
+        - port: http
+      {{- if not (has "*" $from) }}
+      from:
+        {{- range $from }}
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: kachabazar
+              app.kubernetes.io/component: {{ . }}
+        {{- end }}
+      {{- end }}
+{{- end }}
+{{- end }}
