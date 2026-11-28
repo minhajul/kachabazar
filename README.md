@@ -38,21 +38,22 @@ flowchart LR
 
 | Component | Version | Notes |
 |---|---|---|
-| App | `kachabazar:dev` | built locally; distroless static image, ~7 MB |
+| App | `kachabazar:<git commit>` | built locally; distroless static image, ~7 MB |
 | Kafka | `apache/kafka:4.4.0` | 1 node, KRaft combined mode |
 | Collector / consumer | `fluent/fluent-bit:5.2.1` | YAML config |
 | Search, UI, alerts | `public.ecr.aws/zinclabs/openobserve:v1.2.0` | local mode (SQLite metadata), data in S3 |
 | Object storage | `rustfs/rustfs:1.0.6` | single node, single volume |
-| Setup Jobs | `peakcom/s5cmd:v2.3.0`, `apache/kafka:4.4.0` | create the bucket and the topic |
+| Setup Jobs | `peakcom/s5cmd:v2.3.0`, `apache/kafka:4.4.0`, `curlimages/curl:8.23.0` | create the bucket, the topic, and OpenObserve's alert and dashboard |
 | Cluster | kind v0.33.0, `kindest/node:v1.37.0` | 1 control-plane + 2 workers |
 
-Resources: requests total ~1.3 GiB and limits ~4 GiB. That fits an 8 GB laptop; give Docker
-Desktop or OrbStack at least 4 GB.
+Resources: requests total ~1.3 GiB and limits ~4 GiB, plus ~17 GiB of PVCs on kind's local
+disk. That fits an 8 GB laptop; give Docker Desktop or OrbStack at least 4 GB.
 
 ## Quick start
 
 You need Docker, `kubectl`, Helm 4 (tested with 4.3.2; 3.14+ should work), `make`, `curl` and
-Go 1.23+. `kind` is optional; without it, the Makefile runs the pinned v0.33.0 via `go run`.
+Go 1.23+. `kind` is optional: without it, the Makefile installs the pinned v0.33.0 into `bin/`
+(kubeconform too, for `make lint`).
 
 ```sh
 make up    # kind cluster → image → helm install logging → helm install kachabazar (~5 min first run)
@@ -65,8 +66,12 @@ make ui    # port-forwards; keep it running in its own terminal
 | RustFS console | <http://localhost:9001> | `kachabazar-dev` / `kachabazar-dev-secret-CHANGE-ME` |
 
 In OpenObserve, open **Logs** and pick stream **`kachabazar`**. Logs flow right away: each
-gateway pod generates traffic at 5 requests/s. Parquet files appear in RustFS's `openobserve`
-bucket after about 10 minutes.
+gateway pod generates traffic at 5 requests/s. The install also creates:
+- the **kachabazar overview** dashboard (requests and 5xx rate per service, stack traces, log
+  levels)
+- the alert **kachabazar-payments-error-rate**, whose events land in stream `alerts_fired`
+
+Parquet files appear in RustFS's `openobserve` bucket after about 10 minutes.
 
 > **Secrets:** those logins are the chart's public, dev-only defaults. See
 > [Credentials](#credentials) before running this anywhere but your laptop.
@@ -78,11 +83,12 @@ Run `make` to list every target. The ones you'll use most:
 | `make deploy-app` / `make deploy-logging` | `helm upgrade --install` one chart and wait until it's ready (`APP_ARGS` / `LOGGING_ARGS` add flags) |
 | `make chaos N=50000 [RPS=5000]` | burst of N log lines from the gateway, tagged `burst_id` and `seq` (max 1,000,000 lines; max 2 bursts per pod at once) |
 | `make logs` / `make status` / `make lag` | tail app logs / list pods / Kafka consumer lag |
-| `make reload` | rebuild the image and restart the app on it |
+| `make reload` | rebuild the image (tagged with the git commit) and roll the app onto it |
 | `make test` / `make lint` | Go checks and unit tests / `helm lint` and kubeconform on both charts |
+| `make e2e` | end-to-end checks on the running cluster (~2–3 min, see [Automated checks](#automated-checks)) |
 | `make down` | delete the cluster and its volumes; keep images for a fast `make up` |
-| `make clean` | `down`, plus stop port-forwards and remove the app image |
-| `make purge` | `clean`, plus the pinned third-party images and unused Docker build cache (shared with other projects; `docker builder prune -a` clears all of it) |
+| `make clean` | `down`, plus stop port-forwards and remove every `kachabazar` image tag |
+| `make purge` | `clean`, plus the pinned third-party images, the tools in `bin/`, and unused Docker build cache (shared with other projects; `docker builder prune -a` clears all of it) |
 
 ## Configuring the charts
 
@@ -96,8 +102,11 @@ make deploy-app APP_ARGS='-f my-values.yaml'                           # your ow
 make deploy-app                                                        # back to the defaults
 ```
 
+Both charts ship a `values.schema.json`: a misspelt key (`serviceEnv.paymnets`,
+`kafka.topic.partiton`) or an invalid value makes `helm` fail instead of being silently ignored.
 A change to a config value rolls the affected pods automatically (`checksum/config` pod
-annotations). Plain Helm works the same way:
+annotations). Plain Helm works the same way (pass `--set-string image.tag=<tag>` for an image
+you loaded yourself):
 
 ```sh
 helm upgrade --install kachabazar charts/kachabazar -n kachabazar --create-namespace -f my-values.yaml
@@ -113,11 +122,16 @@ helm uninstall kachabazar -n kachabazar       # or: make down to drop the whole 
 | `config.latencyMs` | `"200"` | `LATENCY_MS`: simulated processing time |
 | `config.logLevel` | `info` | `LOG_LEVEL`; `debug` adds cache and stock lookups |
 | `serviceEnv.<service>.<VAR>` | `{}` | per-service env overrides, e.g. `serviceEnv.gateway.SELF_LOAD_RPS=20` |
-| `services` | gateway, orders, inventory, payments | one Deployment + Service each; `env` sets extra variables (gateway: `SELF_LOAD_RPS: "5"`) |
+| `services` | gateway, orders, inventory, payments | one Deployment + Service each; `env` sets extra variables (gateway: `SELF_LOAD_RPS: "5"`); `sessionAffinity` (payments: `ClientIP`) |
 | `replicas` | `2` | per service, spread across nodes |
 | `resources` | 20m/16Mi requests, 200m/64Mi limits | per pod; the memory limit also sets `GOMEMLIMIT` |
-| `image.repository` / `tag` / `pullPolicy` | `kachabazar` / `dev` / `IfNotPresent` | the locally built image |
+| `image.repository` / `tag` / `pullPolicy` | `kachabazar` / `dev` / `IfNotPresent` | the locally built image; `make` passes the git-commit tag it loaded |
 | `preStopSleepSeconds` / `terminationGracePeriodSeconds` | `5` / `20` | drain time on rollouts; the sleep must stay below the grace period |
+| `podDisruptionBudget.enabled` / `minAvailable` | `true` / `1` | one PDB per service |
+| `networkPolicy.enabled` / `ingress` | `true` / see below | deny all ingress, then allow each service only from its callers |
+
+`networkPolicy.ingress` maps a service to the services allowed to call it: anyone (`"*"`) →
+gateway, gateway → orders, orders → inventory and payments.
 
 `ERROR_RATE` is the probability of each service's own failure mode:
 
@@ -132,15 +146,22 @@ helm uninstall kachabazar -n kachabazar       # or: make down to drop the whole 
 
 | Key | Default | Meaning |
 |---|---|---|
-| `images.<kafka\|fluentBit\|openobserve\|rustfs\|s5cmd>` | see the versions table | `repository` and `tag` for every third-party image |
+| `images.<kafka\|fluentBit\|openobserve\|rustfs\|s5cmd\|curl>` | see the versions table | `repository` and `tag` for every third-party image |
+| `pipeline.appNamespace` | `kachabazar` | namespace whose logs get JSON lifting, stack-trace joining and their own stream |
+| `pipeline.appStream` / `pipeline.defaultStream` | `kachabazar` / `kubernetes` | OpenObserve streams for that namespace / everything else |
+| `clusterDomain` | `cluster.local` | used in every in-cluster address |
 | `credentials.*` | dev values | see [Credentials](#credentials) |
 | `s3.bucket` / `s3.region` | `openobserve` / `us-east-1` | where OpenObserve stores its data |
-| `kafka.topic.partitions` / `kafka.topic.retentionHours` | `6` / `48` | the `logs.raw` topic |
+| `kafka.topic.name` / `partitions` / `retentionHours` | `logs.raw` / `6` / `48` | the pipeline's topic |
 | `kafka.retentionHours` / `kafka.heapOpts` / `kafka.clusterId` | `48` / 512 MB heap / fixed ID | broker settings |
 | `openobserve.ingestAllowedUptoHours` | `48` | how old an event may be when it arrives; matches Kafka retention so a long backlog can still be replayed |
 | `openobserve.diskCacheMaxSizeMB` | `512` | local cache |
 | `<rustfs\|openobserve\|kafka>.storage` | `5Gi` | PVC size |
-| `fluentBit.consumer.bufferSizeLimit` | `2Gi` | consumer's on-disk buffer (`emptyDir`) |
+| `fluentBit.consumer.storage` / `groupId` | `2Gi` / `openobserve-sink` | consumer's on-disk buffer (a PVC) / Kafka consumer group |
+| `openobserve.setup.enabled` | `true` | create the dashboard, the alert and its destination on every install/upgrade |
+| `openobserve.setup.paymentsErrorRatePct` / `periodMinutes` | `10` / `5` | the alert fires when the payments 5xx rate exceeds this over this window |
+| `openobserve.setup.alertEventsStream` | `alerts_fired` | where fired alerts are written |
+| `networkPolicy.enabled` | `true` | pods in the namespace accept traffic only from each other |
 | `<component>.resources`, `jobs.*.resources` | see `values.yaml` | requests and limits for every pod |
 | `jobs.ttlSecondsAfterFinished` | `3600` | how long finished setup Jobs are kept |
 
@@ -162,23 +183,27 @@ OpenObserve creates its root user on first start only, so set these before the f
 - **Fixed resource names**, not prefixed with the release name. DNS names such as
   `kafka-0.kafka-headless.logging.svc`, the PVC names and the queries below depend on them. So,
   one release of each chart per namespace.
-- **Setup Jobs per revision.** `kafka-create-topics-<revision>` and
-  `rustfs-create-bucket-<revision>` run on every install or upgrade; both are idempotent.
+- **Setup Jobs per revision.** `kafka-create-topics-<revision>`,
+  `rustfs-create-bucket-<revision>` and `openobserve-setup-<revision>` run on every install or
+  upgrade; all are idempotent (the dashboard and alert are replaced by name, never duplicated).
   - They are regular resources, not Helm hooks: OpenObserve's init container waits for the
     bucket, which a post-install hook would only create after `--wait` gave up.
   - They are labelled `app.kubernetes.io/component=setup-job`.
-- **Labels.** Helm's labels (`helm.sh/chart`, `app.kubernetes.io/managed-by`, `…/instance`) go on
-  object metadata only. Selectors and pod labels never change, so a chart version bump doesn't
-  restart pods.
+- **Labels.** Helm's labels (`helm.sh/chart`, `app.kubernetes.io/managed-by`, `…/instance`,
+  `…/version`) go on object metadata only. Selectors and pod labels never change, so a chart
+  version bump doesn't restart pods.
+- **Alert webhook.** OpenObserve's SSRF guard rejects localhost and cluster-internal webhook
+  URLs; the chart allows exactly its own Service hostname (`ZO_SSRF_ALLOWED_HOSTS`) so the alert
+  can write back into `alerts_fired`.
 
 ## What gets logged
 
 | Service | Format | Highlights |
 |---|---|---|
 | gateway | JSON | proxies `POST /api/orders`; `GET /api/users/{id}` with debug `cache lookup` lines and random 401 `token expired`; `POST /chaos`; built-in traffic generator |
-| orders | JSON | `order received` / `confirmed` / `rejected` (warn) / `failed` (error) with `order_id`, `sku`, `qty`, `amount`; `downstream call failed` on network errors; `stock released` when payment fails |
+| orders | JSON | `order received` / `confirmed` / `rejected` (warn) / `failed` (error) with `order_id`, `sku`, `qty`, `amount`; `downstream call failed` on network errors; `stock released` when payment fails; `payment refund requested` → `payment refunded` / `refund not needed` / `refund failed` when a charge's outcome is unknown |
 | inventory | **plain text** | `… INFO [inventory] trace=… sku=sku-rice qty=2 remaining=198 msg="stock reserved"`; random `out of stock` (409); `reservation released` |
-| payments | JSON + stderr | failures are either a WARN `card declined` (402) or a real recovered nil-pointer panic: a Go stack trace on stderr plus an ERROR `payment processor crashed` (502) |
+| payments | JSON + stderr | failures are either a WARN `card declined` (402) or a real recovered nil-pointer panic: a Go stack trace on stderr plus an ERROR `payment processor crashed` (502); idempotent `/charge` (`duplicate charge ignored`) and `/refund` (`payment refunded`, `duplicate refund ignored`, `refund not needed`) keyed by `Idempotency-Key` |
 
 Every service:
 - writes one access line per request (`method`, `path`, `status`, `duration_ms`); 5xx logs at
@@ -191,6 +216,7 @@ The pipeline then:
 
 - **Collector (DaemonSet):**
   - reads `/var/log/containers`, skipping the `logging` namespace
+  - the app-specific steps below apply to `pipeline.appNamespace` (default `kachabazar`)
   - joins each Go stack trace into one event; app stderr gets its own tag first, because the
     container runtime can interleave a stdout line into a trace
   - adds `kubernetes.*` metadata and lifts JSON fields to the top level, for the `kachabazar`
@@ -272,23 +298,20 @@ After a minute, run query 4. Each row holds a whole trace, from
 
 Reset with `make deploy-app`.
 
-### 3. Alert when the payments error rate is > 10% over 5 minutes
+### 3. The payments error-rate alert fires
 
-1. **Destination:** in **Management → Alert Destinations**, add a webhook that points back at
-   OpenObserve, so fired alerts become log events:
-   - URL: `http://localhost:5080/api/default/alerts_fired/_json`, method POST
-   - header `Authorization: Basic <base64 of admin@kachabazar.local:Kachabazar-dev-123>`
-2. **Alert:** in **Alerts → Add alert**, choose stream `kachabazar`, type *Scheduled*, SQL:
-   ```sql
-   SELECT round(100.0 * sum(CASE WHEN status >= 500 THEN 1 ELSE 0 END) / count(*), 2) AS error_pct
-   FROM "kachabazar" WHERE kubernetes_container_name = 'payments' AND msg = 'http request'
-   HAVING round(100.0 * sum(CASE WHEN status >= 500 THEN 1 ELSE 0 END) / count(*), 2) > 10
-   ```
-   Set period 5 min, frequency 1 min, threshold `>= 1` row, and the destination above.
-3. **Trigger:** `make deploy-app APP_ARGS='--set serviceEnv.payments.ERROR_RATE=0.4'` gives
-   ~20% 502s (half the failures are 402 declines). Within ~5 minutes an event lands in stream
-   `alerts_fired`.
-4. **Reset:** `make deploy-app`
+The chart already created the alert **kachabazar-payments-error-rate** (payments 5xx rate
+> 10% over 5 minutes, checked every minute) and a webhook destination that writes fired alerts
+into stream `alerts_fired`. Find both under **Alerts** in OpenObserve.
+
+1. **Trigger:** `make deploy-app APP_ARGS='--set serviceEnv.payments.ERROR_RATE=0.4'` gives
+   ~20% 502s (half the failures are 402 declines).
+2. **Watch:** within a few minutes an event (`alert`, `stream`, `start_time`, `end_time`, …)
+   lands in stream `alerts_fired`, and the dashboard's error-rate panel climbs. In a test run
+   the first event arrived about 2.5 minutes after the trigger.
+3. **Reset:** `make deploy-app`
+
+Tune it with `openobserve.setup.paymentsErrorRatePct` and `openobserve.setup.periodMinutes`.
 
 ### 4. Kafka buffers an OpenObserve outage
 
@@ -317,7 +340,7 @@ Expect `unique_seq` = N (nothing lost) and `events` = N + 2 (the `chaos burst st
 `finished` lines carry the `burst_id` too). Anything above N + 2 is an at-least-once duplicate.
 
 How it survives the outage:
-- The consumer retries forever and buffers on disk (2 GiB).
+- The consumer retries forever and buffers on a 2 GiB PersistentVolume.
 - When that buffer is full, it pauses its Kafka input, and the backlog waits in Kafka (48h).
 - Events keep their original `_timestamp`.
 
@@ -331,15 +354,23 @@ both came back as 20000 / 20002. Small bursts fit in the consumer's buffer, so l
   - Queued messages never time out, so they survive Kafka outages.
   - The queue is capped at 16 MiB; beyond that, the backlog stays in Fluent Bit's disk buffer.
   - Messages still in that in-memory queue are lost if a collector pod is killed.
-- **Charged but failed orders.** If the caller goes away mid-request (e.g. a gateway pod shuts
-  down), payments can capture a charge whose order then fails with `payments_unreachable`. The
-  stock is released, but nothing refunds the payment. Query 2 shows `payment captured` next to
-  `order failed`. A real system needs idempotency keys plus refunds or reconciliation.
-- **Lab-grade security.** All traffic inside the cluster is plaintext (no TLS), and the
-  collector runs as root (read-only root filesystem, no capabilities) to read the root-owned
-  container log files.
-- **Consumer buffer is an `emptyDir`.** It survives container restarts but not pod deletion.
-  Kafka offsets are already committed for whatever was in that buffer.
+- **Refunds rely on in-memory state.** When a charge's outcome is unknown (the caller went away
+  mid-request), orders releases the stock and asks payments to refund, keyed by the order's
+  `Idempotency-Key`.
+  - Charge and refund records live only in each payments pod's memory, capped at 10,000 keys.
+    A restart, reschedule or eviction loses them, and a refund then answers `refund not
+    needed` for a charge that was really captured.
+  - `sessionAffinity: ClientIP` pins each orders pod to one payments pod only while both pods
+    live and the affinity timeout (3h) holds. A refund that lands on the other pod, or that
+    fails itself (`refund failed`), leaves the customer charged.
+  - A real system needs a durable, shared idempotency store plus reconciliation of
+    `payment captured` against confirmed orders.
+- **Lab-grade security.** NetworkPolicies limit who can talk to whom, but all traffic inside the
+  cluster is plaintext (no TLS), and the collector runs as root (read-only root filesystem, no
+  capabilities) to read the root-owned container log files.
+- **Single replicas in the pipeline.** Kafka, OpenObserve, RustFS and the consumer run one pod
+  each, so they have no PodDisruptionBudgets; draining a node pauses them (Kafka and the
+  consumer's PersistentVolume buffer hold the data meanwhile).
 
 ## Troubleshooting
 
@@ -355,9 +386,28 @@ both came back as 20000 / 20002. Small bursts fit in the consumer's buffer, so l
   complete before OpenObserve gets ready.
 - **`make chaos` returns 429:** each gateway pod runs at most 2 bursts at a time. Wait for a
   `chaos burst finished` line.
+- **`make e2e` fails on the outage test:** another burst may still be running (429), or
+  OpenObserve took longer than 5 minutes to catch up; check `make lag` and rerun.
 - **Very large bursts:** hundreds of thousands of lines can outrun kubelet log rotation (the
   kind config raises it to 50Mi). Throttle with `RPS`, e.g. `make chaos N=500000 RPS=5000`
   (valid range 0.01 to 1,000,000).
+
+## Automated checks
+
+| Command | Checks |
+|---|---|
+| `make test` | gofmt, `go vet`, unit tests with the race detector |
+| `make lint` | `helm lint` (including the values schemas) and kubeconform on both charts |
+| `make e2e` | against the running cluster, ~2–3 min (raises payments' error rate for the run, then restores it) |
+
+`make e2e` runs the Go tests in `e2e/` (build tag `e2e`):
+- a trace reaches all four services
+- payments stack traces arrive whole, with no fragments
+- two chaos bursts, one sent while OpenObserve is scaled to 0, arrive complete
+- the NetworkPolicies allow and block what they should
+
+Dependabot (`.github/dependabot.yml`) proposes weekly, grouped updates for the base images, the
+kind node image, the images pinned in both charts, and Go.
 
 ## Repository layout
 
@@ -367,9 +417,12 @@ internal/config           env parsing and validation
 internal/logx             JSON (trace_id, stable types) and plain-text slog handlers
 internal/httpx            access-log/trace middleware, trace-forwarding HTTP client
 internal/fault            ERROR_RATE / LATENCY_MS injection
-internal/shop             the four services
+internal/shop             the four services (incl. idempotent payments and refunds)
+e2e/                      end-to-end tests (make e2e)
 charts/kachabazar         Helm chart: the four services
 charts/logging            Helm chart: Fluent Bit, Kafka, OpenObserve, RustFS
   files/                  Fluent Bit collector and consumer configs
+  files/openobserve/      alert, destination, dashboard and the setup script
 deploy/kind-config.yaml   kind cluster (larger container log rotation for bursts)
+.github/dependabot.yml    weekly dependency updates
 ```
