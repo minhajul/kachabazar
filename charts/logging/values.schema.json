@@ -3,56 +3,117 @@
   "type": "object",
   "additionalProperties": false,
   "definitions": {
-    "quantity": {"type": ["string", "number"]},
+    "quantity": {
+      "type": [
+        "string",
+        "number"
+      ]
+    },
     "resourceList": {
       "type": "object",
       "additionalProperties": false,
       "properties": {
-        "cpu": {"$ref": "#/definitions/quantity"},
-        "memory": {"$ref": "#/definitions/quantity"}
+        "cpu": {
+          "$ref": "#/definitions/quantity"
+        },
+        "memory": {
+          "$ref": "#/definitions/quantity"
+        }
       }
     },
     "resources": {
       "type": "object",
       "additionalProperties": false,
       "properties": {
-        "requests": {"$ref": "#/definitions/resourceList"},
-        "limits": {"$ref": "#/definitions/resourceList"}
+        "requests": {
+          "$ref": "#/definitions/resourceList"
+        },
+        "limits": {
+          "$ref": "#/definitions/resourceList"
+        }
       }
     },
     "image": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["repository", "tag"],
+      "required": [
+        "repository",
+        "tag"
+      ],
       "properties": {
-        "repository": {"type": "string", "minLength": 1},
-        "tag": {"type": ["string", "number"], "minLength": 1}
+        "repository": {
+          "type": "string",
+          "minLength": 1
+        },
+        "tag": {
+          "type": [
+            "string",
+            "number"
+          ],
+          "minLength": 1
+        }
       }
     },
-    "dnsLabel": {"type": "string", "pattern": "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$", "maxLength": 63},
-    "streamName": {"type": "string", "pattern": "^[a-zA-Z0-9_]+$"}
+    "dnsLabel": {
+      "type": "string",
+      "pattern": "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$",
+      "maxLength": 63
+    },
+    "streamName": {
+      "type": "string",
+      "pattern": "^[a-zA-Z0-9_]+$"
+    }
   },
   "properties": {
-    "clusterDomain": {"type": "string", "minLength": 1},
+    "clusterDomain": {
+      "type": "string",
+      "minLength": 1
+    },
     "pipeline": {
       "type": "object",
       "additionalProperties": false,
       "properties": {
-        "appNamespace": {"$ref": "#/definitions/dnsLabel"},
-        "appStream": {"$ref": "#/definitions/streamName"},
-        "defaultStream": {"$ref": "#/definitions/streamName"}
+        "appNamespace": {
+          "$ref": "#/definitions/dnsLabel"
+        },
+        "appStream": {
+          "$ref": "#/definitions/streamName"
+        },
+        "defaultStream": {
+          "$ref": "#/definitions/streamName"
+        }
       }
     },
     "images": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["kafka", "fluentBit", "openobserve", "rustfs", "s5cmd"],
+      "required": [
+        "kafka",
+        "fluentBit",
+        "openobserve",
+        "rustfs",
+        "s5cmd",
+        "curl"
+      ],
       "properties": {
-        "kafka": {"$ref": "#/definitions/image"},
-        "fluentBit": {"$ref": "#/definitions/image"},
-        "openobserve": {"$ref": "#/definitions/image"},
-        "rustfs": {"$ref": "#/definitions/image"},
-        "s5cmd": {"$ref": "#/definitions/image"}
+        "kafka": {
+          "$ref": "#/definitions/image"
+        },
+        "fluentBit": {
+          "$ref": "#/definitions/image"
+        },
+        "openobserve": {
+          "$ref": "#/definitions/image"
+        },
+        "rustfs": {
+          "$ref": "#/definitions/image"
+        },
+        "s5cmd": {
+          "$ref": "#/definitions/image"
+        },
+        "curl": {
+          "$ref": "#/definitions/image"
+        }
       }
     },
     "credentials": {
@@ -63,18 +124,30 @@
           "type": "object",
           "additionalProperties": false,
           "properties": {
-            "existingSecret": {"type": "string"},
-            "accessKey": {"type": "string"},
-            "secretKey": {"type": "string"}
+            "existingSecret": {
+              "type": "string"
+            },
+            "accessKey": {
+              "type": "string"
+            },
+            "secretKey": {
+              "type": "string"
+            }
           }
         },
         "openobserve": {
           "type": "object",
           "additionalProperties": false,
           "properties": {
-            "existingSecret": {"type": "string"},
-            "rootEmail": {"type": "string"},
-            "rootPassword": {"type": "string"}
+            "existingSecret": {
+              "type": "string"
+            },
+            "rootEmail": {
+              "type": "string"
+            },
+            "rootPassword": {
+              "type": "string"
+            }
           }
         }
       }
@@ -83,30 +156,75 @@
       "type": "object",
       "additionalProperties": false,
       "properties": {
-        "bucket": {"type": "string", "pattern": "^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$"},
-        "region": {"type": "string", "minLength": 1}
+        "bucket": {
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$"
+        },
+        "region": {
+          "type": "string",
+          "minLength": 1
+        }
       }
     },
     "rustfs": {
       "type": "object",
       "additionalProperties": false,
       "properties": {
-        "resources": {"$ref": "#/definitions/resources"},
-        "storage": {"$ref": "#/definitions/quantity"}
+        "resources": {
+          "$ref": "#/definitions/resources"
+        },
+        "storage": {
+          "$ref": "#/definitions/quantity"
+        }
       }
     },
     "openobserve": {
       "type": "object",
       "additionalProperties": false,
       "properties": {
-        "resources": {"$ref": "#/definitions/resources"},
-        "storage": {"$ref": "#/definitions/quantity"},
-        "ingestAllowedUptoHours": {"type": "integer", "minimum": 1},
-        "diskCacheMaxSizeMB": {"type": "integer", "minimum": 0},
+        "resources": {
+          "$ref": "#/definitions/resources"
+        },
+        "storage": {
+          "$ref": "#/definitions/quantity"
+        },
+        "ingestAllowedUptoHours": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "diskCacheMaxSizeMB": {
+          "type": "integer",
+          "minimum": 0
+        },
         "waitForBucket": {
           "type": "object",
           "additionalProperties": false,
-          "properties": {"resources": {"$ref": "#/definitions/resources"}}
+          "properties": {
+            "resources": {
+              "$ref": "#/definitions/resources"
+            }
+          }
+        },
+        "setup": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "enabled": {
+              "type": "boolean"
+            },
+            "paymentsErrorRatePct": {
+              "type": "number",
+              "exclusiveMinimum": 0,
+              "maximum": 100
+            },
+            "periodMinutes": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "alertEventsStream": {
+              "$ref": "#/definitions/streamName"
+            }
+          }
         }
       }
     },
@@ -114,18 +232,39 @@
       "type": "object",
       "additionalProperties": false,
       "properties": {
-        "clusterId": {"type": "string", "pattern": "^[A-Za-z0-9_-]{22}$"},
-        "heapOpts": {"type": "string"},
-        "retentionHours": {"type": "integer", "minimum": 1},
-        "resources": {"$ref": "#/definitions/resources"},
-        "storage": {"$ref": "#/definitions/quantity"},
+        "clusterId": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_-]{22}$"
+        },
+        "heapOpts": {
+          "type": "string"
+        },
+        "retentionHours": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "resources": {
+          "$ref": "#/definitions/resources"
+        },
+        "storage": {
+          "$ref": "#/definitions/quantity"
+        },
         "topic": {
           "type": "object",
           "additionalProperties": false,
           "properties": {
-            "name": {"type": "string", "pattern": "^[a-zA-Z0-9._-]{1,249}$"},
-            "partitions": {"type": "integer", "minimum": 1},
-            "retentionHours": {"type": "integer", "minimum": 1}
+            "name": {
+              "type": "string",
+              "pattern": "^[a-zA-Z0-9._-]{1,249}$"
+            },
+            "partitions": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "retentionHours": {
+              "type": "integer",
+              "minimum": 1
+            }
           }
         }
       }
@@ -137,15 +276,26 @@
         "collector": {
           "type": "object",
           "additionalProperties": false,
-          "properties": {"resources": {"$ref": "#/definitions/resources"}}
+          "properties": {
+            "resources": {
+              "$ref": "#/definitions/resources"
+            }
+          }
         },
         "consumer": {
           "type": "object",
           "additionalProperties": false,
           "properties": {
-            "resources": {"$ref": "#/definitions/resources"},
-            "storage": {"$ref": "#/definitions/quantity"},
-            "groupId": {"type": "string", "minLength": 1}
+            "resources": {
+              "$ref": "#/definitions/resources"
+            },
+            "storage": {
+              "$ref": "#/definitions/quantity"
+            },
+            "groupId": {
+              "type": "string",
+              "minLength": 1
+            }
           }
         }
       }
@@ -154,18 +304,38 @@
       "type": "object",
       "additionalProperties": false,
       "properties": {
-        "ttlSecondsAfterFinished": {"type": "integer", "minimum": 0},
+        "ttlSecondsAfterFinished": {
+          "type": "integer",
+          "minimum": 0
+        },
         "createBucket": {
           "type": "object",
           "additionalProperties": false,
-          "properties": {"resources": {"$ref": "#/definitions/resources"}}
+          "properties": {
+            "resources": {
+              "$ref": "#/definitions/resources"
+            }
+          }
         },
         "createTopics": {
           "type": "object",
           "additionalProperties": false,
           "properties": {
-            "heapOpts": {"type": "string"},
-            "resources": {"$ref": "#/definitions/resources"}
+            "heapOpts": {
+              "type": "string"
+            },
+            "resources": {
+              "$ref": "#/definitions/resources"
+            }
+          }
+        },
+        "openobserveSetup": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "resources": {
+              "$ref": "#/definitions/resources"
+            }
           }
         }
       }
@@ -173,7 +343,11 @@
     "networkPolicy": {
       "type": "object",
       "additionalProperties": false,
-      "properties": {"enabled": {"type": "boolean"}}
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        }
+      }
     }
   }
 }

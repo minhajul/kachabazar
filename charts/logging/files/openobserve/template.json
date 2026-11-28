@@ -1,0 +1,5 @@
+{
+  "name": "kachabazar-alert",
+  "type": "http",
+  "body": "{\"alert\":\"{alert_name}\",\"stream\":\"{stream_name}\",\"type\":\"{alert_type}\",\"period_minutes\":\"{alert_period}\",\"operator\":\"{alert_operator}\",\"threshold\":\"{alert_threshold}\",\"count\":\"{alert_count}\",\"start_time\":\"{alert_start_time}\",\"end_time\":\"{alert_end_time}\",\"rows\":\"{rows}\"}"
+}

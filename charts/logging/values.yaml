@@ -21,6 +21,9 @@ images:
   s5cmd:
     repository: peakcom/s5cmd
     tag: v2.3.0
+  curl:
+    repository: curlimages/curl
+    tag: 8.23.0
 
 credentials:
   rustfs:
@@ -49,6 +52,11 @@ openobserve:
   storage: 5Gi
   ingestAllowedUptoHours: 48
   diskCacheMaxSizeMB: 512
+  setup:
+    enabled: true
+    paymentsErrorRatePct: 10
+    periodMinutes: 5
+    alertEventsStream: alerts_fired
   waitForBucket:
     resources:
       requests: {cpu: 10m, memory: 16Mi}
@@ -82,6 +90,10 @@ fluentBit:
 jobs:
   ttlSecondsAfterFinished: 3600
   createBucket:
+    resources:
+      requests: {cpu: 10m, memory: 16Mi}
+      limits: {cpu: 100m, memory: 64Mi}
+  openobserveSetup:
     resources:
       requests: {cpu: 10m, memory: 16Mi}
       limits: {cpu: 100m, memory: 64Mi}

@@ -110,6 +110,10 @@ spec:
               value: {{ .Values.openobserve.diskCacheMaxSizeMB | quote }}
             - name: ZO_TELEMETRY
               value: "false"
+            {{- if .Values.openobserve.setup.enabled }}
+            - name: ZO_SSRF_ALLOWED_HOSTS
+              value: openobserve.{{ .Release.Namespace }}.svc.{{ .Values.clusterDomain }}
+            {{- end }}
           ports:
             - name: http
               containerPort: 5080
