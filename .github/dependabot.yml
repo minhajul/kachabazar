@@ -1,0 +1,24 @@
+version: 2
+updates:
+  - package-ecosystem: docker
+    directories: ["/", "/deploy"]
+    schedule:
+      interval: weekly
+    groups:
+      base-images:
+        patterns: ["*"]
+
+  - package-ecosystem: helm
+    directories: ["/charts/logging", "/charts/kachabazar"]
+    schedule:
+      interval: weekly
+    ignore:
+      - dependency-name: kachabazar
+    groups:
+      pipeline-images:
+        patterns: ["*"]
+
+  - package-ecosystem: gomod
+    directory: /
+    schedule:
+      interval: weekly
