@@ -2,6 +2,7 @@ package shop
 
 import (
 	"bytes"
+	"context"
 	"fmt"
 	"net/http"
 	"runtime/debug"
@@ -12,9 +13,14 @@ import (
 	"kachabazar/internal/trace"
 )
 
-type payments struct{ Deps }
+type payments struct {
+	Deps
+	charges *idempotencyStore
+}
 
-func newPayments(d Deps) *payments { return &payments{Deps: d} }
+func newPayments(d Deps) *payments {
+	return &payments{Deps: d, charges: newIdempotencyStore(maxIdempotencyKeys)}
+}
 
 func (p *payments) routes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /charge", p.charge)
@@ -31,6 +37,37 @@ func (p *payments) charge(w http.ResponseWriter, r *http.Request) {
 		httpx.Error(w, http.StatusBadRequest, "bad_request", "positive amount required")
 		return
 	}
+	key := r.Header.Get(idempotencyHeader)
+	if key == "" {
+		writeCharge(w, p.process(ctx, in))
+		return
+	}
+	for {
+		e, owner := p.charges.begin(key)
+		if owner {
+			out := p.process(ctx, in)
+			if out.status == http.StatusBadGateway {
+				p.charges.finish(e, nil)
+			} else {
+				p.charges.finish(e, &out)
+			}
+			writeCharge(w, out)
+			return
+		}
+		prev, err := p.charges.wait(ctx, e)
+		if err != nil {
+			httpx.Error(w, http.StatusConflict, "charge_in_progress", "a charge with this key is in progress")
+			return
+		}
+		if prev != nil {
+			p.Log.InfoContext(ctx, "duplicate charge ignored", "order_id", in.OrderID, "payment_id", prev.paymentID)
+			writeCharge(w, *prev)
+			return
+		}
+	}
+}
+
+func (p *payments) process(ctx context.Context, in chargeRequest) chargeOutcome {
 	brand := fault.Pick(p.Fault, cardBrands)
 	last4 := fmt.Sprintf("%04d", p.Fault.IntN(10000))
 	waited := p.Fault.Sleep(ctx)
@@ -40,8 +77,7 @@ func (p *payments) charge(w http.ResponseWriter, r *http.Request) {
 			p.Log.WarnContext(ctx, "card declined", "order_id", in.OrderID, "amount", in.Amount,
 				"currency", in.Currency, "card_brand", brand, "card_last4", last4,
 				"decline_reason", fault.Pick(p.Fault, declineReasons))
-			httpx.Error(w, http.StatusPaymentRequired, "card_declined", "card was declined")
-			return
+			return chargeOutcome{status: http.StatusPaymentRequired}
 		}
 
 		msg, stack := simulateProcessorCrash(in.OrderID)
@@ -49,15 +85,25 @@ func (p *payments) charge(w http.ResponseWriter, r *http.Request) {
 		p.Log.ErrorContext(ctx, "payment processor crashed", "order_id", in.OrderID,
 			"amount", in.Amount, "currency", in.Currency, "card_brand", brand,
 			"error", msg, "stack_trace", "stderr")
-		httpx.Error(w, http.StatusBadGateway, "processor_error", "payment processor failure")
-		return
+		return chargeOutcome{status: http.StatusBadGateway}
 	}
 
 	paymentID := "pay-" + trace.NewID()[:12]
 	p.Log.InfoContext(ctx, "payment captured", "order_id", in.OrderID, "payment_id", paymentID,
 		"amount", in.Amount, "currency", in.Currency, "card_brand", brand, "card_last4", last4,
 		"processor_ms", httpx.Millis(waited))
-	httpx.WriteJSON(w, http.StatusOK, map[string]any{"payment_id": paymentID, "status": "captured"})
+	return chargeOutcome{status: http.StatusOK, paymentID: paymentID, amount: in.Amount, currency: in.Currency}
+}
+
+func writeCharge(w http.ResponseWriter, out chargeOutcome) {
+	switch out.status {
+	case http.StatusOK:
+		httpx.WriteJSON(w, http.StatusOK, map[string]any{"payment_id": out.paymentID, "status": "captured"})
+	case http.StatusPaymentRequired:
+		httpx.Error(w, http.StatusPaymentRequired, "card_declined", "card was declined")
+	default:
+		httpx.Error(w, http.StatusBadGateway, "processor_error", "payment processor failure")
+	}
 }
 
 func formatPanic(msg string, stack []byte) []byte {

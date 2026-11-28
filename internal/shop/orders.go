@@ -106,7 +106,7 @@ func (o *orders) create(w http.ResponseWriter, r *http.Request) {
 	amount := roundMoney(catalog[in.SKU] * float64(in.Qty))
 	chargeURL := o.Cfg.PaymentsURL + "/charge"
 	var cr chargeResponse
-	status, err = postJSON(ctx, o.Client, chargeURL,
+	status, err = postJSONKeyed(ctx, o.Client, chargeURL, orderID,
 		chargeRequest{OrderID: orderID, UserID: in.UserID, Amount: amount, Currency: currency}, &cr)
 	if err != nil {
 		o.downstreamFailed(w, r, log, "payments", chargeURL, err)

@@ -73,6 +73,10 @@ func LogFormat(service string) logx.Format {
 }
 
 func postJSON(ctx context.Context, c *http.Client, url string, in, out any) (int, error) {
+	return postJSONKeyed(ctx, c, url, "", in, out)
+}
+
+func postJSONKeyed(ctx context.Context, c *http.Client, url, key string, in, out any) (int, error) {
 	body, err := json.Marshal(in)
 	if err != nil {
 		return 0, err
@@ -82,6 +86,9 @@ func postJSON(ctx context.Context, c *http.Client, url string, in, out any) (int
 		return 0, err
 	}
 	req.Header.Set("Content-Type", "application/json")
+	if key != "" {
+		req.Header.Set(idempotencyHeader, key)
+	}
 	resp, err := c.Do(req)
 	if err != nil {
 		return 0, err
