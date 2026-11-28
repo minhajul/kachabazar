@@ -1,42 +1,41 @@
 #!/bin/sh
 set -eu
-O2="${O2_URL:-http://openobserve:5080}"
-ORG="${O2_ORG:-default}"
-DIR="${SETUP_DIR:-/setup}"
-TMP="${TMPDIR:-/tmp}"
+B="$O2_URL/api/default"
 AUTH="$ZO_ROOT_USER_EMAIL:$ZO_ROOT_USER_PASSWORD"
 
 api() { curl -sS -u "$AUTH" -H 'Content-Type: application/json' "$@"; }
 
 send() {
-  code=$(api -o "$TMP/out" -w '%{http_code}' "$@")
-  case "$code" in 2*) return 0 ;; *) echo "HTTP $code from $*: $(cat "$TMP/out")" >&2; return 1 ;; esac
+  code=$(api -o /tmp/out -w '%{http_code}' "$@")
+  case "$code" in 2*) return 0 ;; *) echo "HTTP $code from $*: $(cat /tmp/out)" >&2; return 1 ;; esac
 }
 
-until curl -fsS "$O2/healthz" >/dev/null 2>&1; do echo "waiting for $O2"; sleep 3; done
+name_of() { sed -n 's/.*"name": *"\([^"]*\)".*/\1/p' "$1" | head -n1; }
 
-id_by_name() {
+find_id() {
   api -f "$1" | tr '{' '\n' | grep "\"$2\":\"$3\"" | sed -n "s/.*\"$4\":\"\([^\"]*\)\".*/\1/p" | head -n1
 }
 
-upsert_by_name() {
-  code=$(api -o "$TMP/out" -w '%{http_code}' -X PUT "$O2/api/$ORG/$1/$2" -d @"$3")
-  case "$code" in
-    2*) echo "updated $1/$2" ;;
-    *) send -X POST "$O2/api/$ORG/$1" -d @"$3" && echo "created $1/$2" ;;
-  esac
+apply() {
+  if [ -n "$3" ]; then send -X PUT "$2" -d @"$4" && echo "updated $1"
+  else send -X POST "$5" -d @"$4" && echo "created $1"; fi
 }
 
-sed "s|__BASIC_AUTH__|$(printf '%s' "$AUTH" | base64 | tr -d '\n')|" "$DIR/destination.json" > "$TMP/destination.json"
-upsert_by_name alerts/templates kachabazar-alert "$DIR/template.json"
-upsert_by_name alerts/destinations kachabazar-alerts-fired "$TMP/destination.json"
+until curl -fsS "$O2_URL/healthz" >/dev/null 2>&1; do echo "waiting for $O2_URL"; sleep 3; done
 
-old=$(id_by_name "$O2/api/v2/$ORG/alerts" name kachabazar-payments-error-rate alert_id)
-[ -n "$old" ] && send -X DELETE "$O2/api/v2/$ORG/alerts/$old"
-send -X POST "$O2/api/v2/$ORG/alerts" -d @"$DIR/alert.json"
-echo "alert kachabazar-payments-error-rate $([ -n "$old" ] && echo replaced || echo created)"
+sed "s|__BASIC_AUTH__|$(printf '%s' "$AUTH" | base64 | tr -d '\n')|" /setup/destination.json > /tmp/destination.json
 
-old=$(id_by_name "$O2/api/$ORG/dashboards" title "kachabazar overview" dashboard_id)
-[ -n "$old" ] && send -X DELETE "$O2/api/$ORG/dashboards/$old"
-send -X POST "$O2/api/$ORG/dashboards" -d @"$DIR/dashboard.json"
-echo "dashboard \"kachabazar overview\" $([ -n "$old" ] && echo replaced || echo created)"
+for f in /setup/template.json /tmp/destination.json; do
+  case "$f" in *template*) kind=alerts/templates ;; *) kind=alerts/destinations ;; esac
+  n=$(name_of "$f")
+  send -X PUT "$B/$kind/$n" -d @"$f" 2>/dev/null && echo "updated $kind/$n" ||
+    { send -X POST "$B/$kind" -d @"$f" && echo "created $kind/$n"; }
+done
+
+n=$(name_of /setup/alert.json)
+id=$(find_id "$O2_URL/api/v2/default/alerts" name "$n" alert_id)
+apply "alert $n" "$O2_URL/api/v2/default/alerts/$id" "$id" /setup/alert.json "$O2_URL/api/v2/default/alerts"
+
+id=$(find_id "$B/dashboards" title "$DASHBOARD_TITLE" dashboard_id)
+hash=$([ -n "$id" ] && api -f "$B/dashboards/$id" | sed -n 's/.*"hash": *"\{0,1\}\([0-9]*\).*/\1/p' || true)
+apply "dashboard $DASHBOARD_TITLE" "$B/dashboards/$id?hash=$hash" "$id" /setup/dashboard.json "$B/dashboards"

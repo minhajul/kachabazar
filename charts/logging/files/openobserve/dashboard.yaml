@@ -1,0 +1,36 @@
+title: kachabazar overview
+description: Requests, 5xx error rate, stack traces and log levels
+panels:
+  - title: Requests per service
+    type: line
+    yLabel: requests
+    breakdown: service
+    sql: >-
+      SELECT histogram(_timestamp) AS x_axis_1, kubernetes_container_name AS breakdown_1, count(*) AS y_axis_1
+      FROM "{{ .Values.pipeline.appStream }}" WHERE msg = 'http request'
+      GROUP BY x_axis_1, breakdown_1 ORDER BY x_axis_1 ASC
+  - title: 5xx error rate per service (%)
+    type: line
+    yLabel: error %
+    breakdown: service
+    unit: percent
+    sql: >-
+      SELECT histogram(_timestamp) AS x_axis_1, kubernetes_container_name AS breakdown_1,
+      round(100.0 * sum(CASE WHEN status >= 500 THEN 1 ELSE 0 END) / count(*), 2) AS y_axis_1
+      FROM "{{ .Values.pipeline.appStream }}" WHERE msg = 'http request'
+      GROUP BY x_axis_1, breakdown_1 ORDER BY x_axis_1 ASC
+  - title: Payments stack traces
+    type: bar
+    yLabel: traces
+    sql: >-
+      SELECT histogram(_timestamp) AS x_axis_1, count(*) AS y_axis_1
+      FROM "{{ .Values.pipeline.appStream }}" WHERE kubernetes_container_name = 'payments' AND log LIKE 'panic:%'
+      GROUP BY x_axis_1 ORDER BY x_axis_1 ASC
+  - title: Log lines by level
+    type: stacked
+    yLabel: lines
+    breakdown: level
+    sql: >-
+      SELECT histogram(_timestamp) AS x_axis_1, level AS breakdown_1, count(*) AS y_axis_1
+      FROM "{{ .Values.pipeline.appStream }}" WHERE level IS NOT NULL
+      GROUP BY x_axis_1, breakdown_1 ORDER BY x_axis_1 ASC

@@ -77,7 +77,7 @@ pipeline:
   outputs:
     - name: kafka
       match: kube.*
-      brokers: kafka.{{ .Release.Namespace }}.svc.{{ .Values.clusterDomain }}:9092
+      brokers: {{ include "logging.svcHost" (list . "kafka") }}:9092
       topics: {{ .Values.kafka.topic.name }}
       format: json
       timestamp_key: _timestamp

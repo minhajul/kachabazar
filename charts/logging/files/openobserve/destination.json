@@ -1,7 +1,7 @@
 {
   "name": "kachabazar-alerts-fired",
   "type": "http",
-  "url": "http://openobserve.{{ .Release.Namespace }}.svc.{{ .Values.clusterDomain }}:5080/api/default/{{ .Values.openobserve.setup.alertEventsStream }}/_json",
+  "url": "http://{{ include "logging.svcHost" (list . "openobserve") }}:5080/api/default/{{ .Values.openobserve.setup.alertEventsStream }}/_json",
   "method": "post",
   "skip_tls_verify": false,
   "template": "kachabazar-alert",

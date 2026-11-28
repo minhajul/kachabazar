@@ -16,7 +16,7 @@ pipeline:
   inputs:
     - name: kafka
       tag: kafka.{{ .Values.kafka.topic.name }}
-      brokers: kafka.{{ .Release.Namespace }}.svc.{{ .Values.clusterDomain }}:9092
+      brokers: {{ include "logging.svcHost" (list . "kafka") }}:9092
       topics: {{ .Values.kafka.topic.name }}
       group_id: {{ .Values.fluentBit.consumer.groupId }}
       client_id: fluent-bit-consumer
@@ -50,7 +50,7 @@ pipeline:
   outputs:
     - name: http
       match: app.{{ .Values.pipeline.appNamespace }}
-      host: openobserve.{{ .Release.Namespace }}.svc.{{ .Values.clusterDomain }}
+      host: {{ include "logging.svcHost" (list . "openobserve") }}
       port: 5080
       uri: /api/default/{{ .Values.pipeline.appStream }}/_json
       format: json
@@ -62,7 +62,7 @@ pipeline:
       storage.total_limit_size: 1G
     - name: http
       match: kafka.*
-      host: openobserve.{{ .Release.Namespace }}.svc.{{ .Values.clusterDomain }}
+      host: {{ include "logging.svcHost" (list . "openobserve") }}
       port: 5080
       uri: /api/default/{{ .Values.pipeline.defaultStream }}/_json
       format: json

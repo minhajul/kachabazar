@@ -22,7 +22,7 @@ metadata:
   labels:
     app.kubernetes.io/name: openobserve
     {{- include "logging.labels" . | nindent 4 }}
-    app.kubernetes.io/version: {{ .Values.images.openobserve.tag | quote }}
+    {{- include "logging.versionLabel" .Values.images.openobserve | nindent 4 }}
 spec:
   serviceName: openobserve
   replicas: 1
@@ -110,10 +110,8 @@ spec:
               value: {{ .Values.openobserve.diskCacheMaxSizeMB | quote }}
             - name: ZO_TELEMETRY
               value: "false"
-            {{- if .Values.openobserve.setup.enabled }}
             - name: ZO_SSRF_ALLOWED_HOSTS
-              value: openobserve.{{ .Release.Namespace }}.svc.{{ .Values.clusterDomain }}
-            {{- end }}
+              value: {{ include "logging.svcHost" (list . "openobserve") }}
           ports:
             - name: http
               containerPort: 5080

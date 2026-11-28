@@ -41,7 +41,7 @@ spec:
               $T --bootstrap-server "$BOOTSTRAP" --describe --topic {{ .Values.kafka.topic.name }}
           env:
             - name: BOOTSTRAP
-              value: kafka.{{ .Release.Namespace }}.svc.{{ .Values.clusterDomain }}:9092
+              value: {{ include "logging.svcHost" (list . "kafka") }}:9092
             - name: KAFKA_HEAP_OPTS
               value: {{ .Values.jobs.createTopics.heapOpts | quote }}
           resources:

@@ -25,7 +25,7 @@ metadata:
   labels:
     app.kubernetes.io/name: rustfs
     {{- include "logging.labels" . | nindent 4 }}
-    app.kubernetes.io/version: {{ .Values.images.rustfs.tag | quote }}
+    {{- include "logging.versionLabel" .Values.images.rustfs | nindent 4 }}
 spec:
   serviceName: rustfs
   replicas: 1
