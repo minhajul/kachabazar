@@ -10,6 +10,9 @@ A small, low-dependency lab for experimenting with a Kubernetes log pipeline:
   - a trace ID that follows each request across services
 - **The pipeline:** Fluent Bit DaemonSet → Kafka → Fluent Bit consumer → OpenObserve → RustFS.
 
+Both are deployed with Helm: `charts/kachabazar` (namespace `kachabazar`) and `charts/logging`
+(namespace `logging`).
+
 ```mermaid
 flowchart LR
   subgraph app["namespace: kachabazar (2 replicas each)"]
@@ -39,18 +42,18 @@ flowchart LR
 | Bucket job / init | `peakcom/s5cmd:v2.3.0` | ~12 MB S3 CLI |
 | Cluster | kind v0.33.0, `kindest/node:v1.37.0` | 1 control-plane + 2 workers |
 
-Third-party tags are pinned once, in the `images:` block of `deploy/logging/kustomization.yaml`.
+Third-party tags are pinned once, under `images:` in `charts/logging/values.yaml`.
 
 Resources: requests total ~1.3 GiB and limits ~4 GiB. That fits an 8 GB laptop; give Docker
 Desktop or OrbStack at least 4 GB.
 
 ## Quick start
 
-You need Docker, `kubectl`, `make`, `curl` and Go 1.23+. `kind` is optional; without it, the
-Makefile runs the pinned v0.33.0 via `go run`.
+You need Docker, `kubectl`, Helm (3.14+ or 4), `make`, `curl` and Go 1.23+. `kind` is
+optional; without it, the Makefile runs the pinned v0.33.0 via `go run`.
 
 ```sh
-make up    # kind cluster → image build → kind load → logging stack → app (~5 min on first run)
+make up    # kind cluster → image → helm install logging → helm install app (~5 min first run)
 make ui    # port-forwards; keep it running in its own terminal
 ```
 
@@ -63,8 +66,9 @@ In OpenObserve, open **Logs** and pick stream **`kachabazar`**. Logs flow right 
 each gateway pod generates traffic at 5 requests/s (`SELF_LOAD_RPS`). Parquet files appear in
 RustFS's `openobserve` bucket after about 10 minutes.
 
-> **Secrets:** every credential is in `deploy/logging/secrets.example.yaml`. They are public,
-> dev-only values: change them before running this anywhere but your laptop.
+> **Secrets:** the defaults under `credentials:` in `charts/logging/values.yaml` are public,
+> dev-only values. Outside your laptop, override them, or point the chart at Secrets you create
+> yourself with `credentials.rustfs.existingSecret` and `credentials.openobserve.existingSecret`.
 
 Run `make` to list every target. The ones you'll use most:
 
@@ -74,7 +78,7 @@ Run `make` to list every target. The ones you'll use most:
 | `make logs` / `make status` | tail app logs / list pods in both namespaces |
 | `make lag` | Kafka consumer lag for `openobserve-sink` |
 | `make reload` | rebuild the image and restart the app on it |
-| `make test` / `make lint` | Go checks and unit tests / kubeconform on both kustomizations |
+| `make test` / `make lint` | Go checks and unit tests / `helm lint` and kubeconform on both charts |
 | `make down` | delete the cluster (with its volumes); keep images for a fast `make up` |
 | `make clean` | remove everything this project created: port-forwards, cluster + volumes, app image |
 | `make purge` | `clean` plus the pinned third-party images (kind node, Kafka, Fluent Bit, OpenObserve, RustFS, s5cmd, Go/distroless bases) and unused Docker build cache; Docker's build cache is shared with other projects, and `docker builder prune -a` clears all of it |
@@ -148,19 +152,25 @@ WHERE kubernetes_container_name = 'inventory' AND log LIKE '%out of stock%' ORDE
 
 ## Tuning
 
-The shared knobs are in `deploy/app/kustomization.yaml`:
-
-- `ERROR_RATE=0.05`
-- `LATENCY_MS=200`
-- `LOG_LEVEL=info` (`debug` adds the cache and stock lookups)
-
-Edit them and run `make deploy-app` to roll every pod. To change one service on the fly:
+Everything is a Helm value. `make deploy-app` / `make deploy-logging` start from the chart's
+`values.yaml` every time (`--reset-values`) and take extra flags through `APP_ARGS` /
+`LOGGING_ARGS`, so an override lasts until the next plain deploy:
 
 ```sh
-kubectl -n kachabazar set env deploy/payments ERROR_RATE=0.4   # override
-kubectl -n kachabazar set env deploy/payments ERROR_RATE-      # back to the shared value
-kubectl -n kachabazar set env deploy/gateway LOG_LEVEL=debug SELF_LOAD_RPS=20
+make deploy-app APP_ARGS='--set config.errorRate=0.2'                  # all services
+make deploy-app APP_ARGS='--set serviceEnv.payments.ERROR_RATE=0.4'    # one service
+make deploy-app APP_ARGS='--set config.logLevel=debug --set serviceEnv.gateway.SELF_LOAD_RPS=20'
+make deploy-app                                                        # back to values.yaml
 ```
+
+| Chart | Main values |
+|---|---|
+| `kachabazar` | `config.errorRate` (0.05), `config.latencyMs` (200), `config.logLevel` (info; `debug` adds cache and stock lookups), `serviceEnv.<service>.<VAR>`, `replicas`, `resources`, `image` |
+| `logging` | `images.*`, `credentials.*`, `kafka.*` (retention, partitions, heap), per-component `resources` and `storage`, `jobs.*` |
+
+A config change rolls the affected pods automatically (`checksum/config` annotations). Using Helm
+directly works too: `helm upgrade --install kachabazar charts/kachabazar -n kachabazar
+--create-namespace -f my-values.yaml`.
 
 `ERROR_RATE` is the probability of each service's own failure mode:
 
@@ -194,7 +204,7 @@ with a new ID.
 ### 2. A stack trace arrives as one event
 
 ```sh
-kubectl -n kachabazar set env deploy/payments ERROR_RATE=0.5
+make deploy-app APP_ARGS='--set serviceEnv.payments.ERROR_RATE=0.5'
 ```
 
 After a minute, run query 4. Each row holds a whole trace, from
@@ -203,7 +213,7 @@ After a minute, run query 4. Each row holds a whole trace, from
 `kubectl -n kachabazar logs deploy/payments`, the same trace spans ~18 lines.
 `TestPanicTraceIsOneGoMultilineEvent` replays Fluent Bit's `go` parser rules against a real trace.
 
-Reset with `kubectl -n kachabazar set env deploy/payments ERROR_RATE-`.
+Reset with `make deploy-app`.
 
 ### 3. Alert when the payments error rate is > 10% over 5 minutes
 
@@ -218,10 +228,10 @@ Reset with `kubectl -n kachabazar set env deploy/payments ERROR_RATE-`.
    HAVING round(100.0 * sum(CASE WHEN status >= 500 THEN 1 ELSE 0 END) / count(*), 2) > 10
    ```
    Set period 5 min, frequency 1 min, threshold `>= 1` row, and the destination above.
-3. **Trigger:** `kubectl -n kachabazar set env deploy/payments ERROR_RATE=0.4` gives ~20% 502s
+3. **Trigger:** `make deploy-app APP_ARGS='--set serviceEnv.payments.ERROR_RATE=0.4'` gives ~20% 502s
    (half the failures are 402 declines). Within ~5 minutes an event lands in stream
    `alerts_fired`.
-4. **Reset:** `kubectl -n kachabazar set env deploy/payments ERROR_RATE-`
+4. **Reset:** `make deploy-app`
 
 ### 4. Kafka buffers an OpenObserve outage
 
@@ -293,7 +303,7 @@ internal/logx             JSON (trace_id, stable types) and plain-text slog hand
 internal/httpx            access-log/trace middleware, trace-forwarding HTTP client
 internal/fault            ERROR_RATE / LATENCY_MS injection
 internal/shop             the four services
+charts/kachabazar         Helm chart: the four services (namespace kachabazar)
+charts/logging            Helm chart: Fluent Bit, Kafka, OpenObserve, RustFS (namespace logging)
 deploy/kind-config.yaml   kind cluster (larger container log rotation for bursts)
-deploy/app                namespace kachabazar (Kustomize)
-deploy/logging            namespace logging (Kustomize)
 ```

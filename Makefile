@@ -84,7 +84,7 @@ purge: clean ## clean + the third-party images this lab uses + unused Docker bui
 ##@ Use
 
 ui: ## Port-forward OpenObserve (:5080) and the RustFS console (:9001); Ctrl-C to stop
-	@echo "OpenObserve:    http://localhost:5080  (credentials: deploy/logging/secrets.example.yaml)"
+	@echo "OpenObserve:    http://localhost:5080  (credentials: charts/logging/values.yaml)"
 	@echo "RustFS console: http://localhost:9001"
 	@trap 'kill 0' INT TERM EXIT; \
 	$(KUBECTL) -n logging port-forward svc/openobserve 5080:5080 & \

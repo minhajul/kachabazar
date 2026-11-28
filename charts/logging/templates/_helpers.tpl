@@ -1,6 +1,6 @@
 {{/*
 Helm's standard labels. They go on metadata.labels only, never into selectors
-(selectors are immutable and stay exactly as they were under Kustomize) and not on
+(selectors are immutable once created) and not on
 pod templates (a chart version bump would otherwise restart every pod).
 */}}
 {{- define "logging.labels" -}}
