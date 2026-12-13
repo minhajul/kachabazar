@@ -1,30 +1,32 @@
 SHELL       := bash
 .SHELLFLAGS := -eu -o pipefail -c
-MAKEFLAGS   += --no-print-directory
 
-CLUSTER ?= kachabazar
+CLUSTER    ?= kachabazar
 IMAGE_REPO ?= kachabazar
 ifeq ($(origin TAG),undefined)
 TAG := $(shell t=$$(git describe --always --dirty 2>/dev/null || echo dev); [ "$${t%-dirty}" = "$$t" ] || t=$$t-$$(git diff HEAD | shasum | cut -c1-8); echo $$t)
 endif
 IMAGE := $(IMAGE_REPO):$(TAG)
-BIN   := $(CURDIR)/bin
-LOADED_TAG_FILE := $(BIN)/.loaded-tag-$(CLUSTER)
-TIMEOUT ?= 10m
+
+TIMEOUT      ?= 10m
 APP_ARGS     ?=
 LOGGING_ARGS ?=
-N       ?= 10000
-RPS     ?=
-GROUP   ?= openobserve-sink
+N            ?= 10000
+RPS          ?=
+GROUP        ?= openobserve-sink
+
 KIND_VERSION        := v0.33.0
 KUBECONFORM_VERSION := v0.8.0
-KIND_BIN    := $(BIN)/kind-$(KIND_VERSION)
-KUBECONFORM := $(BIN)/kubeconform-$(KUBECONFORM_VERSION)
-KIND         := $(KIND_BIN)
+BIN                 := $(CURDIR)/bin
+KIND                := $(BIN)/kind-$(KIND_VERSION)
+KUBECONFORM         := $(BIN)/kubeconform-$(KUBECONFORM_VERSION)
+LOADED_TAG_FILE     := $(BIN)/.loaded-tag-$(CLUSTER)
+
 KUBE_CONTEXT ?= kind-$(CLUSTER)
-KUBECTL ?= kubectl --context $(KUBE_CONTEXT)
-HELM    ?= helm --kube-context $(KUBE_CONTEXT)
-HELM_UPGRADE = $(HELM) upgrade --install --create-namespace --reset-values --wait --wait-for-jobs --timeout $(TIMEOUT)
+KUBECTL      ?= kubectl --context $(KUBE_CONTEXT)
+HELM         ?= helm --kube-context $(KUBE_CONTEXT)
+HELM_UPGRADE  = $(HELM) upgrade --install --create-namespace --reset-values --wait --wait-for-jobs --timeout $(TIMEOUT)
+LOGGING_IMAGES = helm template logging charts/logging -n logging | awk '$$1 == "image:" {gsub(/"/, "", $$2); print $$2}'
 
 go-install = GOBIN=$(BIN) go install $(1)@$(2) && mv $(BIN)/$(notdir $(1)) $@
 
@@ -72,7 +74,7 @@ clean: down ## Remove everything this project created: port-forwards, cluster + 
 	@docker image ls --format '{{.Repository}}:{{.Tag}}' $(IMAGE_REPO) | xargs -r docker image rm
 
 purge: clean ## clean + the third-party images this lab uses + unused Docker build cache (shared)
-	@{ helm template logging charts/logging -n logging | awk '$$1 == "image:" {gsub(/"/, "", $$2); print $$2}'; \
+	@{ $(LOGGING_IMAGES); \
 	   awk '/image: &node/ {print $$3}' deploy/kind-config.yaml | sed 's/:[^@]*@/@/'; \
 	   awk '$$1 == "FROM" {for (i = 2; i <= NF; i++) if ($$i !~ /^--/) {print $$i; break}}' Dockerfile; \
 	 } | sort -u | while read -r img; do \
@@ -81,7 +83,7 @@ purge: clean ## clean + the third-party images this lab uses + unused Docker bui
 	done
 	@echo "Pruning unused Docker build cache (shared with other projects; it is only a cache)"
 	docker builder prune -f
-	rm -f $(KIND_BIN) $(KUBECONFORM)
+	rm -f $(KIND) $(KUBECONFORM)
 
 ##@ Use
 
@@ -123,7 +125,7 @@ test: ## gofmt check, go vet, unit tests (race detector)
 
 e2e: ## End-to-end checks on the running cluster: trace, stack traces, outage without loss, NetworkPolicies (~2-3 min)
 	E2E_KUBE_CONTEXT=$(KUBE_CONTEXT) \
-	E2E_PROBE_IMAGE=$$(helm template logging charts/logging -n logging | awk '/image: .*curl/ {gsub(/"/, "", $$2); print $$2; exit}') \
+	E2E_PROBE_IMAGE=$$($(LOGGING_IMAGES) | grep -m1 /curl:) \
 		go test -tags e2e -count=1 -v -timeout 20m ./e2e
 
 lint: $(KUBECONFORM) ## helm lint both charts and validate their rendered manifests with kubeconform
@@ -132,7 +134,7 @@ lint: $(KUBECONFORM) ## helm lint both charts and validate their rendered manife
 		printf '%-18s ' "charts/$$c"; helm template $$c charts/$$c -n $$c | $(KUBECONFORM) -strict -summary -; \
 	done
 
-$(KIND_BIN):
+$(KIND):
 	$(call go-install,sigs.k8s.io/kind,$(KIND_VERSION))
 
 $(KUBECONFORM):
