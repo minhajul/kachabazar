@@ -51,6 +51,7 @@ openobserve:
     limits: {cpu: "1", memory: 1Gi}
   storage: 5Gi
   ingestAllowedUptoHours: 48
+  retentionDays: 7
   diskCacheMaxSizeMB: 512
   setup:
     enabled: true

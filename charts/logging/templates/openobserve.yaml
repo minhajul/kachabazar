@@ -1,3 +1,6 @@
+{{- if lt (mul (int .Values.openobserve.retentionDays) 24) (int .Values.openobserve.ingestAllowedUptoHours) }}
+{{- fail "openobserve.retentionDays * 24 must be at least openobserve.ingestAllowedUptoHours, or late events are deleted right after ingestion" }}
+{{- end }}
 apiVersion: v1
 kind: Service
 metadata:
@@ -104,6 +107,8 @@ spec:
                 secretKeyRef: {name: {{ include "logging.rustfsSecretName" . }}, key: secret-key}
             - name: ZO_INGEST_ALLOWED_UPTO
               value: {{ .Values.openobserve.ingestAllowedUptoHours | quote }}
+            - name: ZO_COMPACT_DATA_RETENTION_DAYS
+              value: {{ .Values.openobserve.retentionDays | quote }}
             - name: ZO_FEATURE_FULLTEXT_EXTRA_FIELDS
               value: trace_id
             - name: ZO_DISK_CACHE_MAX_SIZE

@@ -158,6 +158,10 @@
                                                                                "type": "integer",
                                                                                "minimum": 1
                                                                              },
+                                                   "retentionDays": {
+                                                                      "type": "integer",
+                                                                      "minimum": 3
+                                                                    },
                                                    "diskCacheMaxSizeMB": {
                                                                            "type": "integer",
                                                                            "minimum": 0
