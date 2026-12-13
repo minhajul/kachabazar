@@ -38,16 +38,7 @@ spec:
                 /s5cmd mb "s3://$BUCKET"
               fi
               /s5cmd ls
-          envFrom:
-            - configMapRef:
-                name: s3-client
-          env:
-            - name: AWS_ACCESS_KEY_ID
-              valueFrom:
-                secretKeyRef: {name: {{ include "logging.rustfsSecretName" . }}, key: access-key}
-            - name: AWS_SECRET_ACCESS_KEY
-              valueFrom:
-                secretKeyRef: {name: {{ include "logging.rustfsSecretName" . }}, key: secret-key}
+          {{- include "logging.s3ClientEnv" . | nindent 10 }}
           resources:
             {{- toYaml .Values.jobs.createBucket.resources | nindent 12 }}
           securityContext:
@@ -73,16 +64,7 @@ spec:
               s3 -X DELETE "$S3_ENDPOINT_URL/$BUCKET?lifecycle"
               echo "lifecycle rules removed from $BUCKET"
               {{- end }}
-          envFrom:
-            - configMapRef:
-                name: s3-client
-          env:
-            - name: AWS_ACCESS_KEY_ID
-              valueFrom:
-                secretKeyRef: {name: {{ include "logging.rustfsSecretName" . }}, key: access-key}
-            - name: AWS_SECRET_ACCESS_KEY
-              valueFrom:
-                secretKeyRef: {name: {{ include "logging.rustfsSecretName" . }}, key: secret-key}
+          {{- include "logging.s3ClientEnv" . | nindent 10 }}
           resources:
             {{- toYaml .Values.jobs.createBucket.resources | nindent 12 }}
           securityContext:

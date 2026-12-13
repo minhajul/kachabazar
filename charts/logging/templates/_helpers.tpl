@@ -38,6 +38,19 @@ S3_ENDPOINT_URL: {{ include "logging.s3Endpoint" . | quote }}
 AWS_REGION: {{ .Values.s3.region | quote }}
 {{- end }}
 
+{{- define "logging.s3ClientEnv" -}}
+envFrom:
+  - configMapRef:
+      name: s3-client
+env:
+  - name: AWS_ACCESS_KEY_ID
+    valueFrom:
+      secretKeyRef: {name: {{ include "logging.rustfsSecretName" . }}, key: access-key}
+  - name: AWS_SECRET_ACCESS_KEY
+    valueFrom:
+      secretKeyRef: {name: {{ include "logging.rustfsSecretName" . }}, key: secret-key}
+{{- end }}
+
 {{- define "logging.collectorConfig" -}}
 {{ tpl (.Files.Get "files/collector.yaml") . }}
 {{- end }}
