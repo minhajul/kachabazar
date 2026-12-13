@@ -57,6 +57,10 @@ openobserve:
     paymentsErrorRatePct: 10
     periodMinutes: 5
     alertEventsStream: alerts_fired
+    errorVolume:
+      enabled: true
+      threshold: 400
+      periodMinutes: 5
   waitForBucket:
     resources:
       requests: {cpu: 10m, memory: 16Mi}

@@ -1,0 +1,24 @@
+{{- with .Values.openobserve.setup.errorVolume }}
+{{- if .enabled -}}
+{
+  "name": "kachabazar-error-volume",
+  "stream_type": "logs",
+  "stream_name": "{{ $.Values.pipeline.appStream }}",
+  "is_real_time": false,
+  "enabled": true,
+  "description": "a service logged more than {{ int .threshold }} ERROR lines over {{ int .periodMinutes }} minutes",
+  "query_condition": {
+    "type": "sql",
+    "sql": "SELECT kubernetes_container_name, count(*) AS error_lines FROM \"{{ $.Values.pipeline.appStream }}\" WHERE level = 'ERROR' OR log LIKE '%Z ERROR [%' GROUP BY kubernetes_container_name HAVING count(*) > {{ int .threshold }}"
+  },
+  "trigger_condition": {
+    "period": {{ int .periodMinutes }},
+    "frequency": 1,
+    "operator": ">=",
+    "threshold": 1,
+    "silence": {{ int .periodMinutes }}
+  },
+  "destinations": ["kachabazar-alerts-fired"]
+}
+{{- end }}
+{{- end }}
