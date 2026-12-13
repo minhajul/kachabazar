@@ -347,6 +347,55 @@ How it survives the outage:
 Verified on the Helm deployment: two 20,000-line bursts, one sent while OpenObserve was down,
 both came back as 20000 / 20002. Small bursts fit in the consumer's buffer, so lag can stay at 0.
 
+## Scaling beyond the lab
+
+What to change for a real deployment, say 100+ services. These are recommendations, not tested
+here; names and defaults were checked against the pinned versions.
+
+- **Kafka:**
+  - 3 brokers plus a separate 3-node controller quorum (`process.roles=controller`). Kafka's
+    docs advise against combined mode in critical deployments; 3 controllers survive 1 failure.
+  - Create `logs.raw` with `--replication-factor 3 --config min.insync.replicas=2` (the broker
+    default is 1). Drop the chart's `KAFKA_*_REPLICATION_FACTOR` / `*_MIN_ISR` overrides of `1`
+    so internal topics get Kafka's defaults (3 / 2). The image maps `KAFKA_*` env vars to
+    properties (`.` → `_`, `_` → `__`, `-` → `___`): `KAFKA_MIN_INSYNC_REPLICAS`.
+  - Add partitions as throughput grows: consumer parallelism is capped by the partition count.
+    Partitions can be added later (`kafka-topics.sh --alter`), never removed.
+  - Producer: librdkafka 2.15.0 (bundled in Fluent Bit 5.2.1) defaults to `acks=all`, and Fluent
+    Bit doesn't override it, but `enable.idempotence` defaults to `false`. Set
+    `rdkafka.request.required.acks: -1` and `rdkafka.enable.idempotence: true` in
+    `files/collector.yaml`, so retries neither duplicate nor reorder messages in a partition.
+- **Consumers:**
+  - Raise the consumer StatefulSet's replicas. Every pod joins group `openobserve-sink` and gets
+    its own buffer PVC; pods beyond the partition count sit idle. Give each its own `client_id`.
+  - Order holds per partition only. The collector sends no message key, so one container's
+    lines already spread over partitions; OpenObserve sorts by `_timestamp` anyway.
+  - Each scale change triggers a rebalance (a short pause). Offsets are committed once records
+    reach the disk buffer, so scale down only after a pod's buffer drains; otherwise its chunks
+    wait on the retained PVC until that pod comes back.
+- **OpenObserve cluster mode:** `ZO_LOCAL_MODE=false`, which v1.2.0 accepts only with:
+  - NATS as coordinator and queue (`ZO_NATS_ADDR`; `ZO_CLUSTER_COORDINATOR` and
+    `ZO_QUEUE_STORE` default to `nats` in cluster mode)
+  - Postgres for metadata (`ZO_META_STORE=postgres`, `ZO_META_POSTGRES_DSN`); SQLite is refused
+    in cluster mode and MySQL is no longer supported
+  - one workload per `ZO_NODE_ROLE` (`router`, `ingester`, `querier`, `compactor`,
+    `alertmanager`, an alias of `scheduler`), each scaled on its own
+
+  The lab's brief deliberately left out NATS and Postgres, hence local mode with SQLite.
+- **Storage:** RustFS in distributed mode (several nodes and drives, erasure-coded) or a managed
+  S3. A single-node, single-drive RustFS can't be expanded in place; migrate through S3. Keep
+  tiers apart: Kafka holds raw data for replay (hours to days), OpenObserve deletes searchable
+  data after `ZO_COMPACT_DATA_RETENTION_DAYS` (default 3650) or a per-stream retention.
+- **A central processing stage:** a processor tier (Vector, Logstash or a second Fluent Bit
+  tier) consumes `logs.raw` and writes a parsed topic or straight to OpenObserve. Parsing and
+  enrichment rules then ship without rolling the DaemonSet on every node, and after a parsing
+  fix you replay `logs.raw` from Kafka's retention. The collector shrinks to tail, CRI parsing,
+  stack-trace joining (one trace's lines can land on different partitions) and minimal
+  metadata. The lab's brief excluded Vector and Logstash, which is why the collector parses today.
+- **Security:** TLS and SASL on Kafka, TLS in front of OpenObserve, and an ingest-only user
+  instead of root for the consumer and the alert webhook (see
+  [Known limitations](#known-limitations)).
+
 ## Known limitations
 
 - **Collector to Kafka is not fully durable.** Fluent Bit's Kafka output treats a chunk as
