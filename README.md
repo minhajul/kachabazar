@@ -68,9 +68,13 @@ In OpenObserve, open **Logs** and pick stream **`kachabazar`**. Logs flow right 
 gateway pod generates traffic at 5 requests/s. The install also creates:
 - the **kachabazar overview** dashboard (requests and 5xx rate per service, stack traces, log
   levels)
-- the alert **kachabazar-payments-error-rate**, whose events land in stream `alerts_fired`
+- two alerts, whose events land in stream `alerts_fired`:
+  - **kachabazar-payments-error-rate**: payments' 5xx rate above 10% over 5 minutes
+  - **kachabazar-error-volume**: any service logging more than 400 ERROR lines in 5 minutes,
+    plain-text inventory lines included
 
-Parquet files appear in RustFS's `openobserve` bucket after about 10 minutes.
+Parquet files appear in RustFS's `openobserve` bucket after about 10 minutes. Logs are kept for
+7 days (see [Retention](#retention)).
 
 > **Secrets:** those logins are the chart's public, dev-only defaults. See
 > [Credentials](#credentials) before running this anywhere but your laptop.
@@ -153,12 +157,15 @@ and payments. A service without `ingressFrom` accepts no traffic.
 | `s3.bucket` / `s3.region` | `openobserve` / `us-east-1` | where OpenObserve stores its data |
 | `kafka.topic.name` / `partitions` / `retentionHours` | `logs.raw` / `6` / `48` | the pipeline's topic |
 | `kafka.retentionHours` / `kafka.heapOpts` / `kafka.clusterId` | `48` / 512 MB heap / fixed ID | broker settings |
-| `openobserve.ingestAllowedUptoHours` | `48` | how old an event may be when it arrives; matches Kafka retention so a long backlog can still be replayed |
+| `openobserve.retentionDays` | `7` | how long OpenObserve keeps data (minimum 3); see [Retention](#retention) |
+| `openobserve.ingestAllowedUptoHours` | `48` | how old an event may be when it arrives; matches Kafka retention so a long backlog can still be replayed; must not exceed `retentionDays × 24` |
 | `openobserve.diskCacheMaxSizeMB` | `512` | local cache |
 | `<rustfs\|openobserve\|kafka>.storage` | `5Gi` | PVC size |
+| `rustfs.lifecycle.enabled` / `graceDays` | `true` / `7` | bucket rule that expires log objects after `retentionDays + graceDays` (minimum 3) as a backstop |
 | `fluentBit.consumer.storage` / `groupId` | `2Gi` / `openobserve-sink` | consumer's on-disk buffer (a PVC) / Kafka consumer group |
 | `openobserve.setup.enabled` | `true` | create the dashboard, the alert and its destination on every install/upgrade |
-| `openobserve.setup.paymentsErrorRatePct` / `periodMinutes` | `10` / `5` | the alert fires when the payments 5xx rate exceeds this over this window |
+| `openobserve.setup.paymentsErrorRatePct` / `periodMinutes` | `10` / `5` | the payments alert fires when the 5xx rate exceeds this; the window both alerts use |
+| `openobserve.setup.errorVolume.enabled` / `threshold` | `true` / `400` | the second alert: fires for any service logging more than `threshold` ERROR lines in the window; disabling it turns the alert off in OpenObserve |
 | `openobserve.setup.alertEventsStream` | `alerts_fired` | where fired alerts are written |
 | `networkPolicy.enabled` | `true` | pods in the namespace accept traffic only from each other |
 | `<component>.resources`, `jobs.*.resources` | see `values.yaml` | requests and limits for every pod |
@@ -184,8 +191,10 @@ OpenObserve creates its root user on first start only, so set these before the f
   one release of each chart per namespace.
 - **Setup Jobs.** `kafka-create-topics-<revision>` and `rustfs-create-bucket-<revision>` run on
   every install or upgrade. `openobserve-setup-<hash>` is named by a hash of its files and pod
-  spec, so it runs only when the alert, dashboard or Job change. All are idempotent: the
-  OpenObserve objects are updated in place, keeping their IDs, URLs and alert state.
+  spec, so it runs only when the alerts, dashboard or Job change. All are idempotent: the
+  OpenObserve objects are updated in place, keeping their IDs, URLs and alert state. On a fresh
+  install the app's stream doesn't exist yet (the logging chart goes first), so the Job creates
+  it, declaring only the columns the alerts use; OpenObserve rejects alerts on a missing stream.
   - They are regular resources, not Helm hooks: OpenObserve's init container waits for the
     bucket, which a post-install hook would only create after `--wait` gave up.
   - They are labelled `app.kubernetes.io/component=setup-job`.
@@ -195,6 +204,25 @@ OpenObserve creates its root user on first start only, so set these before the f
 - **Alert webhook.** OpenObserve's SSRF guard rejects localhost and cluster-internal webhook
   URLs; the chart allows exactly its own Service hostname (`ZO_SSRF_ALLOWED_HOSTS`) so the alert
   can write back into `alerts_fired`.
+
+### Retention
+
+| Layer | Kept for | How |
+|---|---|---|
+| Kafka `logs.raw` | 48 hours | topic retention; the replay window after an outage |
+| OpenObserve | 7 days (`openobserve.retentionDays`) | `ZO_COMPACT_DATA_RETENTION_DAYS`; deletes data and its metadata together |
+| RustFS bucket | 14 days (`retentionDays + rustfs.lifecycle.graceDays`) | lifecycle rule on `files/default/logs/` only; a backstop if OpenObserve stops deleting |
+
+- OpenObserve deletes whole UTC days once they are past the retention, in an hourly job, and
+  removes the files 2 hours later, so data lives about 7–8 days. It refuses retention below 3
+  days, and so does the chart's schema.
+- The bucket rule only acts if OpenObserve's own deletion has stopped. OpenObserve's file list
+  would then still point at the expired objects, so queries over those days could fail.
+  OpenObserve's `_meta` files are never expired.
+- The bucket rule counts from each object's write time. A per-stream retention set in the
+  OpenObserve UI that is longer than 14 days would lose data to it: raise `graceDays` too.
+- The `rustfs-create-bucket-<revision>` Job applies the rule on every install or upgrade;
+  `rustfs.lifecycle.enabled=false` removes the bucket's lifecycle configuration.
 
 ## What gets logged
 
@@ -298,11 +326,14 @@ After a minute, run query 4. Each row holds a whole trace, from
 
 Reset with `make deploy-app`.
 
-### 3. The payments error-rate alert fires
+### 3. The alerts fire
 
-The chart already created the alert **kachabazar-payments-error-rate** (payments 5xx rate
-> 10% over 5 minutes, checked every minute) and a webhook destination that writes fired alerts
-into stream `alerts_fired`. Find both under **Alerts** in OpenObserve.
+The chart already created two alerts, both checked every minute over 5 minutes, and a webhook
+destination that writes fired alerts into stream `alerts_fired`. Find them under **Alerts** in
+OpenObserve:
+- **kachabazar-payments-error-rate:** payments' 5xx rate above 10%
+- **kachabazar-error-volume:** any service with more than 400 ERROR lines; at default load the
+  busiest service (orders) logged about 220 in a test run, and about 720 with payments at 0.4
 
 1. **Trigger:** `make deploy-app APP_ARGS='--set serviceEnv.payments.ERROR_RATE=0.4'` gives
    ~20% 502s (half the failures are 402 declines).
@@ -311,7 +342,12 @@ into stream `alerts_fired`. Find both under **Alerts** in OpenObserve.
    the first event arrived about 2.5 minutes after the trigger.
 3. **Reset:** `make deploy-app`
 
-Tune it with `openobserve.setup.paymentsErrorRatePct` and `openobserve.setup.periodMinutes`.
+The same trigger fires both alerts: raising payments' error rate also raises ERROR lines in
+payments and orders. A 10,000-line `make chaos` burst also fires the error-volume alert for the
+gateway (5% of burst lines are ERROR). Tune them with `openobserve.setup.paymentsErrorRatePct`,
+`openobserve.setup.errorVolume.threshold` and `openobserve.setup.periodMinutes`. The error-volume
+threshold is an absolute count, so scale it with the load (`SELF_LOAD_RPS`, replicas, real
+traffic).
 
 ### 4. Kafka buffers an OpenObserve outage
 
@@ -346,6 +382,56 @@ How it survives the outage:
 
 Verified on the Helm deployment: two 20,000-line bursts, one sent while OpenObserve was down,
 both came back as 20000 / 20002. Small bursts fit in the consumer's buffer, so lag can stay at 0.
+
+## Scaling beyond the lab
+
+What to change for a real deployment, say 100+ services. These are recommendations, not tested
+here; names and defaults were checked against the pinned versions.
+
+- **Kafka:**
+  - 3 brokers plus a separate 3-node controller quorum (`process.roles=controller`). Kafka's
+    docs advise against combined mode in critical deployments; 3 controllers survive 1 failure.
+  - Create `logs.raw` with `--replication-factor 3 --config min.insync.replicas=2` (the broker
+    default is 1). Drop the chart's `KAFKA_*_REPLICATION_FACTOR` / `*_MIN_ISR` overrides of `1`
+    so internal topics get Kafka's defaults (3 / 2). The image maps `KAFKA_*` env vars to
+    properties (`.` → `_`, `_` → `__`, `-` → `___`): `KAFKA_MIN_INSYNC_REPLICAS`.
+  - Add partitions as throughput grows: consumer parallelism is capped by the partition count.
+    Partitions can be added later (`kafka-topics.sh --alter`), never removed.
+  - Producer: librdkafka 2.15.0 (bundled in Fluent Bit 5.2.1) defaults to `acks=all`, and Fluent
+    Bit doesn't override it, but `enable.idempotence` defaults to `false`. Set
+    `rdkafka.request.required.acks: -1` and `rdkafka.enable.idempotence: true` in
+    `files/collector.yaml`, so retries neither duplicate nor reorder messages in a partition.
+- **Consumers:**
+  - Raise the consumer StatefulSet's replicas. Every pod joins group `openobserve-sink` and gets
+    its own buffer PVC; pods beyond the partition count sit idle. Give each its own `client_id`.
+  - Order holds per partition only. The collector sends no message key, so one container's
+    lines already spread over partitions; OpenObserve sorts by `_timestamp` anyway.
+  - Each scale change triggers a rebalance (a short pause). Offsets are committed once records
+    reach the disk buffer, so scale down only after a pod's buffer drains; otherwise its chunks
+    wait on the retained PVC until that pod comes back.
+- **OpenObserve cluster mode:** `ZO_LOCAL_MODE=false`, which v1.2.0 accepts only with:
+  - NATS as coordinator and queue (`ZO_NATS_ADDR`; `ZO_CLUSTER_COORDINATOR` and
+    `ZO_QUEUE_STORE` default to `nats` in cluster mode)
+  - Postgres for metadata (`ZO_META_STORE=postgres`, `ZO_META_POSTGRES_DSN`); SQLite is refused
+    in cluster mode and MySQL is no longer supported
+  - one workload per `ZO_NODE_ROLE` (`router`, `ingester`, `querier`, `compactor`,
+    `alertmanager`, an alias of `scheduler`), each scaled on its own
+
+  The lab's brief deliberately left out NATS and Postgres, hence local mode with SQLite.
+- **Storage:** RustFS in distributed mode (several nodes and drives, erasure-coded) or a managed
+  S3. A single-node, single-drive RustFS can't be expanded in place; migrate through S3. Keep
+  tiers apart: Kafka holds raw data for replay (hours to days), OpenObserve holds searchable
+  data (`openobserve.retentionDays`, or a per-stream retention), and long-term archives belong
+  in a separate bucket with its own lifecycle (see [Retention](#retention)).
+- **A central processing stage:** a processor tier (Vector, Logstash or a second Fluent Bit
+  tier) consumes `logs.raw` and writes a parsed topic or straight to OpenObserve. Parsing and
+  enrichment rules then ship without rolling the DaemonSet on every node, and after a parsing
+  fix you replay `logs.raw` from Kafka's retention. The collector shrinks to tail, CRI parsing,
+  stack-trace joining (one trace's lines can land on different partitions) and minimal
+  metadata. The lab's brief excluded Vector and Logstash, which is why the collector parses today.
+- **Security:** TLS and SASL on Kafka, TLS in front of OpenObserve, and an ingest-only user
+  instead of root for the consumer and the alert webhook (see
+  [Known limitations](#known-limitations)).
 
 ## Known limitations
 

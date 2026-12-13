@@ -1,0 +1,10 @@
+{
+  "fields": [
+    {"name": "kubernetes_container_name", "type": "Utf8"},
+    {"name": "level", "type": "Utf8"},
+    {"name": "msg", "type": "Utf8"},
+    {"name": "log", "type": "Utf8"},
+    {"name": "status", "type": "Int64"}
+  ],
+  "settings": {}
+}

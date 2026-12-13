@@ -44,6 +44,9 @@ rustfs:
     requests: {cpu: 50m, memory: 128Mi}
     limits: {cpu: 500m, memory: 512Mi}
   storage: 5Gi
+  lifecycle:
+    enabled: true
+    graceDays: 7
 
 openobserve:
   resources:
@@ -51,12 +54,16 @@ openobserve:
     limits: {cpu: "1", memory: 1Gi}
   storage: 5Gi
   ingestAllowedUptoHours: 48
+  retentionDays: 7
   diskCacheMaxSizeMB: 512
   setup:
     enabled: true
     paymentsErrorRatePct: 10
     periodMinutes: 5
     alertEventsStream: alerts_fired
+    errorVolume:
+      enabled: true
+      threshold: 400
   waitForBucket:
     resources:
       requests: {cpu: 10m, memory: 16Mi}
