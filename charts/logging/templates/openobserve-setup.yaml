@@ -58,6 +58,8 @@ containers:
     env:
       - name: O2_URL
         value: http://{{ include "logging.svcHost" (list . "openobserve") }}:5080
+      - name: APP_STREAM
+        value: {{ .Values.pipeline.appStream | quote }}
       - name: DASHBOARD_TITLE
         value: {{ (tpl (.Files.Get "files/openobserve/dashboard.yaml") . | fromYaml).title | quote }}
     envFrom:

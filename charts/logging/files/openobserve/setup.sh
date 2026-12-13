@@ -23,6 +23,10 @@ apply() {
 
 until curl -fsS "$O2_URL/healthz" >/dev/null 2>&1; do echo "waiting for $O2_URL"; sleep 3; done
 
+if ! api -f -o /dev/null "$B/streams/$APP_STREAM/schema?type=logs" 2>/dev/null; then
+  send -X POST "$B/streams/$APP_STREAM?type=logs" -d @/setup/stream.json && echo "created stream $APP_STREAM"
+fi
+
 sed "s|__BASIC_AUTH__|$(printf '%s' "$AUTH" | base64 | tr -d '\n')|" /setup/destination.json > /tmp/destination.json
 
 for f in /setup/template.json /tmp/destination.json; do
