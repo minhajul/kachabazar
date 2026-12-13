@@ -32,9 +32,13 @@ for f in /setup/template.json /tmp/destination.json; do
     { send -X POST "$B/$kind" -d @"$f" && echo "created $kind/$n"; }
 done
 
-n=$(name_of /setup/alert.json)
-id=$(find_id "$O2_URL/api/v2/default/alerts" name "$n" alert_id)
-apply "alert $n" "$O2_URL/api/v2/default/alerts/$id" "$id" /setup/alert.json "$O2_URL/api/v2/default/alerts"
+A="$O2_URL/api/v2/default/alerts"
+for f in /setup/alert*.json; do
+  [ -f "$f" ] || continue
+  n=$(name_of "$f")
+  id=$(find_id "$A" name "$n" alert_id)
+  apply "alert $n" "$A/$id" "$id" "$f" "$A"
+done
 
 id=$(find_id "$B/dashboards" title "$DASHBOARD_TITLE" dashboard_id)
 hash=$([ -n "$id" ] && api -f "$B/dashboards/$id" | sed -n 's/.*"hash": *"\{0,1\}\([0-9]*\).*/\1/p' || true)
