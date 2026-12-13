@@ -209,11 +209,7 @@
                                                                                                                "threshold": {
                                                                                                                               "type": "integer",
                                                                                                                               "minimum": 1
-                                                                                                                            },
-                                                                                                               "periodMinutes": {
-                                                                                                                                  "type": "integer",
-                                                                                                                                  "minimum": 1
-                                                                                                                                }
+                                                                                                                            }
                                                                                                              }
                                                                                              }
                                                                             }

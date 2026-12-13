@@ -164,8 +164,8 @@ and payments. A service without `ingressFrom` accepts no traffic.
 | `rustfs.lifecycle.enabled` / `graceDays` | `true` / `7` | bucket rule that expires log objects after `retentionDays + graceDays` (minimum 3) as a backstop |
 | `fluentBit.consumer.storage` / `groupId` | `2Gi` / `openobserve-sink` | consumer's on-disk buffer (a PVC) / Kafka consumer group |
 | `openobserve.setup.enabled` | `true` | create the dashboard, the alert and its destination on every install/upgrade |
-| `openobserve.setup.paymentsErrorRatePct` / `periodMinutes` | `10` / `5` | the alert fires when the payments 5xx rate exceeds this over this window |
-| `openobserve.setup.errorVolume.enabled` / `threshold` / `periodMinutes` | `true` / `400` / `5` | the second alert: fires for any service logging more than `threshold` ERROR lines in the window |
+| `openobserve.setup.paymentsErrorRatePct` / `periodMinutes` | `10` / `5` | the payments alert fires when the 5xx rate exceeds this; the window both alerts use |
+| `openobserve.setup.errorVolume.enabled` / `threshold` | `true` / `400` | the second alert: fires for any service logging more than `threshold` ERROR lines in the window; disabling it turns the alert off in OpenObserve |
 | `openobserve.setup.alertEventsStream` | `alerts_fired` | where fired alerts are written |
 | `networkPolicy.enabled` | `true` | pods in the namespace accept traffic only from each other |
 | `<component>.resources`, `jobs.*.resources` | see `values.yaml` | requests and limits for every pod |
@@ -345,7 +345,7 @@ OpenObserve:
 The same trigger fires both alerts: raising payments' error rate also raises ERROR lines in
 payments and orders. A 10,000-line `make chaos` burst also fires the error-volume alert for the
 gateway (5% of burst lines are ERROR). Tune them with `openobserve.setup.paymentsErrorRatePct`,
-`openobserve.setup.errorVolume.threshold` and the `periodMinutes` values. The error-volume
+`openobserve.setup.errorVolume.threshold` and `openobserve.setup.periodMinutes`. The error-volume
 threshold is an absolute count, so scale it with the load (`SELF_LOAD_RPS`, replicas, real
 traffic).
 

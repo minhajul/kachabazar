@@ -38,7 +38,6 @@ done
 
 A="$O2_URL/api/v2/default/alerts"
 for f in /setup/alert*.json; do
-  [ -f "$f" ] || continue
   n=$(name_of "$f")
   id=$(find_id "$A" name "$n" alert_id)
   apply "alert $n" "$A/$id" "$id" "$f" "$A"

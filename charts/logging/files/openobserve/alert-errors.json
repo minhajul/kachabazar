@@ -1,24 +1,21 @@
-{{- with .Values.openobserve.setup.errorVolume }}
-{{- if .enabled -}}
+{{- $s := .Values.openobserve.setup -}}
 {
   "name": "kachabazar-error-volume",
   "stream_type": "logs",
-  "stream_name": "{{ $.Values.pipeline.appStream }}",
+  "stream_name": "{{ .Values.pipeline.appStream }}",
   "is_real_time": false,
-  "enabled": true,
-  "description": "a service logged more than {{ int .threshold }} ERROR lines over {{ int .periodMinutes }} minutes",
+  "enabled": {{ $s.errorVolume.enabled }},
+  "description": "a service logged more than {{ int $s.errorVolume.threshold }} ERROR lines over {{ int $s.periodMinutes }} minutes",
   "query_condition": {
     "type": "sql",
-    "sql": "SELECT kubernetes_container_name, count(*) AS error_lines FROM \"{{ $.Values.pipeline.appStream }}\" WHERE level = 'ERROR' OR log LIKE '%Z ERROR [%' GROUP BY kubernetes_container_name HAVING count(*) > {{ int .threshold }}"
+    "sql": "SELECT kubernetes_container_name, count(*) AS error_lines FROM \"{{ .Values.pipeline.appStream }}\" WHERE level = 'ERROR' OR log LIKE '%Z ERROR [%' GROUP BY kubernetes_container_name HAVING count(*) > {{ int $s.errorVolume.threshold }}"
   },
   "trigger_condition": {
-    "period": {{ int .periodMinutes }},
+    "period": {{ int $s.periodMinutes }},
     "frequency": 1,
     "operator": ">=",
     "threshold": 1,
-    "silence": {{ int .periodMinutes }}
+    "silence": {{ int $s.periodMinutes }}
   },
   "destinations": ["kachabazar-alerts-fired"]
 }
-{{- end }}
-{{- end }}

@@ -1,10 +1,7 @@
 {{- if .Values.openobserve.setup.enabled }}
 {{- $files := dict }}
 {{- range $path, $_ := .Files.Glob "files/openobserve/*.{sh,json}" }}
-{{- $content := tpl ($.Files.Get $path) $ }}
-{{- if trim $content }}
-{{- $_ := set $files (base $path) $content }}
-{{- end }}
+{{- $_ := set $files (base $path) (tpl ($.Files.Get $path) $) }}
 {{- end }}
 {{- $_ := set $files "dashboard.json" (include "logging.o2Dashboard" .) }}
 {{- $podSpec := include "logging.o2SetupPodSpec" . }}
