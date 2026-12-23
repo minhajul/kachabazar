@@ -89,7 +89,7 @@ purge: clean ## clean + the third-party images this lab uses + unused Docker bui
 	done
 	@echo "Pruning unused Docker build cache (shared with other projects; it is only a cache)"
 	docker builder prune -f
-	rm -f $(KIND) $(KUBECONFORM)
+	rm -rf $(KIND) $(KUBECONFORM) $(BIN)/schemas
 
 ##@ Use
 
@@ -135,8 +135,9 @@ e2e: ## End-to-end checks on the running cluster: trace, stack traces, outage wi
 		go test -tags e2e -count=1 -v -timeout 20m ./e2e
 
 lint: $(KUBECONFORM) ## Build every kustomization and validate the manifests with kubeconform
-	@for k in $$(find deploy -name kustomization.yaml | sort); do d=$${k%/*}; \
-		printf '%-32s ' "$$d"; kubectl kustomize $$d | $(KUBECONFORM) -strict -summary -; \
+	@mkdir -p $(BIN)/schemas; \
+	for k in $$(find deploy -name kustomization.yaml | sort); do d=$${k%/*}; \
+		printf '%-32s ' "$$d"; kubectl kustomize $$d | $(KUBECONFORM) -cache $(BIN)/schemas -strict -summary -; \
 	done
 
 $(KIND):

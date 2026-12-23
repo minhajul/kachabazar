@@ -62,5 +62,4 @@ spec:
       from:
         - podSelector:
             matchLabels:
-              app.kubernetes.io/name: kachabazar
               app.kubernetes.io/component: gateway

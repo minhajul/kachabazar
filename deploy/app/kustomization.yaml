@@ -24,7 +24,8 @@ configMapGenerator:
       - LATENCY_MS=200
       - LOG_LEVEL=info
 
-# What all four Deployments share.
+# What all four Deployments share. It replaces the same fields in <service>.yaml, so an exception
+# for one service needs its own patch after this one.
 patches:
   - path: deployment-defaults.yaml
     target:
