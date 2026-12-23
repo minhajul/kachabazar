@@ -48,13 +48,8 @@ spec:
           envFrom:
             - configMapRef:
                 name: s3-client
-          env:
-            - name: AWS_ACCESS_KEY_ID
-              valueFrom:
-                secretKeyRef: {name: rustfs-credentials, key: access-key}
-            - name: AWS_SECRET_ACCESS_KEY
-              valueFrom:
-                secretKeyRef: {name: rustfs-credentials, key: secret-key}
+            - secretRef:
+                name: rustfs-credentials
           resources:
             requests: {cpu: 10m, memory: 16Mi}
             limits: {cpu: 100m, memory: 64Mi}
@@ -83,27 +78,29 @@ spec:
             - name: ZO_S3_PROVIDER
               value: s3
             - name: ZO_S3_SERVER_URL
-              value: http://rustfs.logging.svc.cluster.local:9000
-            # Same region and bucket as the s3-client ConfigMap in kustomization.yaml.
+              valueFrom:
+                configMapKeyRef: {name: s3-client, key: S3_ENDPOINT_URL}
             - name: ZO_S3_REGION_NAME
-              value: us-east-1
+              valueFrom:
+                configMapKeyRef: {name: s3-client, key: AWS_REGION}
             - name: ZO_S3_BUCKET_NAME
-              value: openobserve
+              valueFrom:
+                configMapKeyRef: {name: s3-client, key: BUCKET}
             - name: ZO_S3_FEATURE_FORCE_HOSTED_STYLE
               value: "false"
             - name: ZO_S3_ACCESS_KEY
               valueFrom:
-                secretKeyRef: {name: rustfs-credentials, key: access-key}
+                secretKeyRef: {name: rustfs-credentials, key: AWS_ACCESS_KEY_ID}
             - name: ZO_S3_SECRET_KEY
               valueFrom:
-                secretKeyRef: {name: rustfs-credentials, key: secret-key}
-            # Hours; matches Kafka's retention, so a backlog can be replayed. Keep it within the
-            # retention below, or late events are deleted right after ingestion.
+                secretKeyRef: {name: rustfs-credentials, key: AWS_SECRET_ACCESS_KEY}
+            # Hours; matches Kafka's retention, so a backlog can be replayed. Keep it within
+            # RETENTION_DAYS, or late events are deleted right after ingestion.
             - name: ZO_INGEST_ALLOWED_UPTO
               value: "48"
-            # At least 3. rustfs-create-bucket-job.yaml expires objects 7 days after this.
             - name: ZO_COMPACT_DATA_RETENTION_DAYS
-              value: "7"
+              valueFrom:
+                configMapKeyRef: {name: s3-client, key: RETENTION_DAYS}
             - name: ZO_FEATURE_FULLTEXT_EXTRA_FIELDS
               value: trace_id
             - name: ZO_DISK_CACHE_MAX_SIZE

@@ -32,7 +32,7 @@ including its namespace and data.
 | `LOG_LEVEL`; `debug` adds cache and stock lookups | `info` | `kustomization.yaml` |
 | Any of these for one service | unset | `env` in `<service>.yaml`, which wins over the shared value |
 | `SELF_LOAD_RPS`: requests/s each gateway pod generates | `5` | `gateway.yaml` |
-| Replicas, resources, probes, security context, drain time | 2 replicas, 20m/16Mi requests, 200m/64Mi limits, 5s sleep within a 20s grace period | `deployment-defaults.yaml`, a patch applied to all four Deployments; the memory limit also sets `GOMEMLIMIT` |
+| Replicas, resources, probes, security context, drain time | 2 replicas, 20m/16Mi requests, 200m/64Mi limits, 5s sleep within a 20s grace period | `deployment-defaults.yaml`, a patch applied to all four Deployments, replacing the same fields in `<service>.yaml`; the memory limit also sets `GOMEMLIMIT` |
 | Callers a service admits | anyone → gateway → orders → inventory and payments | NetworkPolicy in `<service>.yaml` |
 | Pods kept up while a node drains | 1 per service | PodDisruptionBudget in `<service>.yaml` |
 
@@ -53,20 +53,21 @@ traffic.
 
 | What | Default | Where |
 |---|---|---|
-| Image tags | see the README | `image:` in each manifest; Fluent Bit, Kafka, s5cmd and curl appear twice |
+| Image tags | | `image:` in each manifest; Fluent Bit, Kafka, s5cmd and curl appear twice |
 | Resources, PVC sizes | 5Gi each, 2Gi for the consumer's buffer | each component's manifest |
 | Log collection, parsing, stack-trace joining | | `files/collector.yaml` |
 | Consumer group, routing to streams | `openobserve-sink`; `kachabazar` / `kubernetes` | `files/consumer.yaml` |
-| Topic partitions and retention | 6, 48 hours | `kafka-create-topics-job.yaml`; only applied when the topic is created |
-| Broker heap, default retention | 512 MB, 48 hours | `kafka.yaml` |
-| OpenObserve retention, oldest event accepted, disk cache | 7 days, 48 hours, 512 MB | `openobserve.yaml`; see [Retention](#retention) |
+| Topic partitions | 6 | `kafka-create-topics-job.yaml`; only applied when the topic is created |
+| Bucket name, S3 endpoint and region | `openobserve`, RustFS, `us-east-1` | `kustomization.yaml` |
+| Retention, per layer | | see [Retention](#retention) |
+| Kafka heap; OpenObserve disk cache | 512 MB each | `kafka.yaml`; `openobserve.yaml` |
 | Payments alert | 5xx rate above 10% over 5 minutes | `files/openobserve/alert.json` |
 | Error-volume alert | 400 ERROR lines per service in 5 minutes | `files/openobserve/alert-errors.json`; `"enabled": false` turns it off |
 | Stream fired alerts are written to | `alerts_fired` | `files/openobserve/destination.json` |
 | Dashboard | | `files/openobserve/dashboard.json` (OpenObserve's own format) |
 
 Some values appear in several files. To find them all before changing one, search for it:
-`grep -rn logs.raw deploy/logging`. The same goes for the namespaces, the streams and the bucket.
+`grep -rn logs.raw deploy/logging`. The same goes for the namespaces and the streams.
 
 ## Credentials
 
@@ -75,7 +76,7 @@ drop the file from `kustomization.yaml` and create Secrets with the same names a
 
 | Secret | Keys |
 |---|---|
-| `rustfs-credentials` | `access-key`, `secret-key` |
+| `rustfs-credentials` | `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` |
 | `openobserve-root` | `ZO_ROOT_USER_EMAIL`, `ZO_ROOT_USER_PASSWORD` |
 
 OpenObserve creates its root user on first start only, so set these before the first deploy.
@@ -100,9 +101,9 @@ Changing a Secret later doesn't restart the pods that use it.
 
 | Layer | Kept for | How |
 |---|---|---|
-| Kafka `logs.raw` | 48 hours | `retention.ms` in `kafka-create-topics-job.yaml`, set when the topic is created; the replay window after an outage |
-| OpenObserve | 7 days | `ZO_COMPACT_DATA_RETENTION_DAYS` in `openobserve.yaml`; deletes data and metadata together |
-| RustFS bucket | 14 days (OpenObserve's 7 + 7 of grace) | lifecycle rule in `rustfs-create-bucket-job.yaml` on `files/default/logs/` only; a backstop if OpenObserve stops deleting |
+| Kafka `logs.raw` | 48 hours | `KAFKA_LOG_RETENTION_HOURS` in `kafka.yaml`; the replay window after an outage |
+| OpenObserve | 7 days | `RETENTION_DAYS` in `kustomization.yaml`; deletes data and metadata together |
+| RustFS bucket | 14 days (`RETENTION_DAYS` + 7) | lifecycle rule on `files/default/logs/` only, applied by `rustfs-create-bucket` on every deploy; a backstop if OpenObserve stops deleting |
 
 - OpenObserve deletes whole UTC days past the retention in an hourly job and removes the files
   2 hours later, so data lives about 7–8 days. It refuses retention below 3 days.
@@ -111,6 +112,5 @@ Changing a Secret later doesn't restart the pods that use it.
   are never expired.
 - The bucket rule counts from each object's write time: a per-stream retention set in the
   OpenObserve UI longer than 14 days would lose data to it, so raise the bucket rule too.
-- `rustfs-create-bucket` applies the rule on every deploy. Nothing keeps the two numbers in step:
-  change OpenObserve's retention and the bucket rule together. Keep OpenObserve's retention at or
-  above `ZO_INGEST_ALLOWED_UPTO` (48 hours), or late events are deleted right after ingestion.
+- Keep `RETENTION_DAYS` at or above `ZO_INGEST_ALLOWED_UPTO` (48 hours, in `openobserve.yaml`), or
+  late events are deleted right after ingestion.

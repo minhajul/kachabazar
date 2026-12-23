@@ -23,6 +23,7 @@ configMapGenerator:
       - BUCKET=openobserve
       - S3_ENDPOINT_URL=http://rustfs.logging.svc.cluster.local:9000
       - AWS_REGION=us-east-1
+      - RETENTION_DAYS=7  # OpenObserve refuses less than 3
   - name: fluent-bit-collector
     files:
       - fluent-bit.yaml=files/collector.yaml

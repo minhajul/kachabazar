@@ -27,10 +27,6 @@ spec:
           env:
             - name: O2_URL
               value: http://openobserve.logging.svc.cluster.local:5080
-            - name: APP_STREAM
-              value: kachabazar
-            - name: DASHBOARD_TITLE
-              value: kachabazar overview
           envFrom:
             - secretRef:
                 name: openobserve-root

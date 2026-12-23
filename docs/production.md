@@ -64,9 +64,8 @@ checked against the pinned versions.
   The lab's brief left out NATS and Postgres, hence local mode with SQLite.
 - **Storage:** RustFS in distributed mode (several nodes and drives, erasure-coded) or a managed
   S3; a single-drive RustFS can't be expanded in place. Keep tiers apart: Kafka holds raw data
-  for replay (hours to days), OpenObserve holds searchable data
-  (`ZO_COMPACT_DATA_RETENTION_DAYS`), and long-term archives belong in a
-  separate bucket with its own lifecycle.
+  for replay (hours to days), OpenObserve holds searchable data (`RETENTION_DAYS`), and
+  long-term archives belong in a separate bucket with its own lifecycle.
 - **A central processing stage:** a processor tier (Vector, Logstash or a second Fluent Bit
   tier) consumes `logs.raw` and writes a parsed topic or straight to OpenObserve. Parsing rules
   then ship without rolling the DaemonSet, and after a parsing fix you replay `logs.raw`. The

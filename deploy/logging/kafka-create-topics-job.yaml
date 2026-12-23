@@ -30,10 +30,8 @@ spec:
               T=/opt/kafka/bin/kafka-topics.sh
               echo "waiting for $BOOTSTRAP ..."
               until $T --bootstrap-server "$BOOTSTRAP" --list >/dev/null 2>&1; do sleep 5; done
-              # retention.ms: 48 hours
               $T --bootstrap-server "$BOOTSTRAP" --create --if-not-exists \
-                --topic logs.raw --partitions 6 --replication-factor 1 \
-                --config retention.ms=172800000
+                --topic logs.raw --partitions 6 --replication-factor 1
               $T --bootstrap-server "$BOOTSTRAP" --describe --topic logs.raw
           env:
             - name: BOOTSTRAP

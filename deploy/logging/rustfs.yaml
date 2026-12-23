@@ -57,10 +57,10 @@ spec:
               value: warn
             - name: RUSTFS_ACCESS_KEY
               valueFrom:
-                secretKeyRef: {name: rustfs-credentials, key: access-key}
+                secretKeyRef: {name: rustfs-credentials, key: AWS_ACCESS_KEY_ID}
             - name: RUSTFS_SECRET_KEY
               valueFrom:
-                secretKeyRef: {name: rustfs-credentials, key: secret-key}
+                secretKeyRef: {name: rustfs-credentials, key: AWS_SECRET_ACCESS_KEY}
           ports:
             - name: s3
               containerPort: 9000

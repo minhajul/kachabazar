@@ -209,7 +209,7 @@ Events keep their original `_timestamp`.
 ## Automated checks
 
 - `make test`: gofmt, `go vet`, unit tests with the race detector
-- `make lint`: builds every kustomization and validates the manifests with kubeconform
+- `make lint`: validates every kustomization with kubeconform
 - `make e2e` (Go tests in `e2e/`, build tag `e2e`): a trace reaches all four services, payments
   stack traces arrive whole, two chaos bursts (one during an OpenObserve outage) arrive
   complete, and the NetworkPolicies allow and block what they should
