@@ -1,0 +1,67 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: payments
+  labels:
+    app.kubernetes.io/component: payments
+spec:
+  selector:
+    matchLabels:
+      app.kubernetes.io/component: payments
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/component: payments
+    spec:
+      containers:
+        - name: payments
+          image: kachabazar:dev
+          env:
+            - {name: SERVICE, value: payments}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: payments
+  labels:
+    app.kubernetes.io/component: payments
+spec:
+  sessionAffinity: ClientIP
+  selector:
+    app.kubernetes.io/component: payments
+  ports:
+    - name: http
+      port: 8080
+      targetPort: http
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: payments
+  labels:
+    app.kubernetes.io/component: payments
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/component: payments
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: payments-ingress
+  labels:
+    app.kubernetes.io/component: payments
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/component: payments
+  policyTypes: [Ingress]
+  ingress:
+    - ports:
+        - port: http
+      from:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: kachabazar
+              app.kubernetes.io/component: orders

@@ -9,7 +9,7 @@ endif
 IMAGE := $(IMAGE_REPO):$(TAG)
 
 TIMEOUT      ?= 10m
-APP_ARGS     ?=
+APP_DIR      ?= deploy/app
 LOGGING_ARGS ?=
 N            ?= 10000
 RPS          ?=
@@ -59,9 +59,12 @@ load: $(KIND) ## Load the app image into the kind nodes
 deploy-logging: ## Install/upgrade the logging chart: RustFS, OpenObserve, Kafka, Fluent Bit (namespace logging)
 	$(HELM_UPGRADE) logging charts/logging -n logging $(LOGGING_ARGS)
 
-deploy-app: ## Install/upgrade the kachabazar chart: the four services (namespace kachabazar)
-	$(HELM_UPGRADE) kachabazar charts/kachabazar -n kachabazar \
-		--set-string image.tag=$$(cat $(LOADED_TAG_FILE) 2>/dev/null || echo dev) $(APP_ARGS)
+deploy-app: ## Apply deploy/app with the loaded image and wait: the four services (APP_DIR=... for an overlay)
+	tag=$$(cat $(LOADED_TAG_FILE) 2>/dev/null || echo dev); \
+	$(KUBECTL) kustomize $(APP_DIR) \
+		| sed "s|image: kachabazar:dev$$|image: $(IMAGE_REPO):$$tag|" \
+		| $(KUBECTL) apply -f -
+	$(KUBECTL) -n kachabazar rollout status deployment --timeout=$(TIMEOUT)
 
 reload: build load deploy-app ## Rebuild the image and roll the app onto it
 
@@ -128,11 +131,12 @@ e2e: ## End-to-end checks on the running cluster: trace, stack traces, outage wi
 	E2E_PROBE_IMAGE=$$($(LOGGING_IMAGES) | grep -m1 /curl:) \
 		go test -tags e2e -count=1 -v -timeout 20m ./e2e
 
-lint: $(KUBECONFORM) ## helm lint both charts and validate their rendered manifests with kubeconform
-	@for c in kachabazar logging; do \
-		helm lint --quiet charts/$$c; \
-		printf '%-18s ' "charts/$$c"; helm template $$c charts/$$c -n $$c | $(KUBECONFORM) -strict -summary -; \
+lint: $(KUBECONFORM) ## Validate the kustomizations and the logging chart with kubeconform
+	@for k in $$(find deploy -name kustomization.yaml | sort); do d=$${k%/*}; \
+		printf '%-32s ' "$$d"; kubectl kustomize $$d | $(KUBECONFORM) -strict -summary -; \
 	done
+	helm lint --quiet charts/logging
+	helm template logging charts/logging -n logging | $(KUBECONFORM) -strict -summary -
 
 $(KIND):
 	$(call go-install,sigs.k8s.io/kind,$(KIND_VERSION))

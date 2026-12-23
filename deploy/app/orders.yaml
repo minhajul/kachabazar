@@ -1,0 +1,66 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: orders
+  labels:
+    app.kubernetes.io/component: orders
+spec:
+  selector:
+    matchLabels:
+      app.kubernetes.io/component: orders
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/component: orders
+    spec:
+      containers:
+        - name: orders
+          image: kachabazar:dev
+          env:
+            - {name: SERVICE, value: orders}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: orders
+  labels:
+    app.kubernetes.io/component: orders
+spec:
+  selector:
+    app.kubernetes.io/component: orders
+  ports:
+    - name: http
+      port: 8080
+      targetPort: http
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: orders
+  labels:
+    app.kubernetes.io/component: orders
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/component: orders
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: orders-ingress
+  labels:
+    app.kubernetes.io/component: orders
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/component: orders
+  policyTypes: [Ingress]
+  ingress:
+    - ports:
+        - port: http
+      from:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: kachabazar
+              app.kubernetes.io/component: gateway
