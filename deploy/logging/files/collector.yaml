@@ -17,7 +17,7 @@ pipeline:
     - name: tail
       tag: kube.*
       path: /var/log/containers/*.log
-      exclude_path: /var/log/containers/*_{{ .Release.Namespace }}_*.log
+      exclude_path: /var/log/containers/*_logging_*.log
       multiline.parser: cri
       db: /var/fluent-bit/state/tail-containers.db
       db.locking: true
@@ -31,14 +31,14 @@ pipeline:
 
   filters:
     - name: rewrite_tag
-      match_regex: '^kube\.var\.log\.containers\.[^.]+_{{ .Values.pipeline.appNamespace }}_[^.]+\.log$'
+      match_regex: '^kube\.var\.log\.containers\.[^.]+_kachabazar_[^.]+\.log$'
       rule: $stream ^stderr$ kube.var.log.containers.stderr.$TAG[4].log false
       emitter_name: split_stderr
       emitter_storage.type: filesystem
       emitter_mem_buf_limit: 16M
 
     - name: multiline
-      match: kube.*_{{ .Values.pipeline.appNamespace }}_*
+      match: kube.*_kachabazar_*
       multiline.key_content: log
       multiline.parser: go
       buffer: on
@@ -48,7 +48,7 @@ pipeline:
       emitter_mem_buf_limit: 32M
 
     - name: kubernetes
-      match_regex: '^kube\.var\.log\.containers\.[^.]+_{{ .Values.pipeline.appNamespace }}_[^.]+\.log$'
+      match_regex: '^kube\.var\.log\.containers\.[^.]+_kachabazar_[^.]+\.log$'
       kube_tag_prefix: kube.var.log.containers.
       merge_log: on
       keep_log: off
@@ -66,7 +66,7 @@ pipeline:
       k8s-logging.exclude: on
       buffer_size: 0
     - name: kubernetes
-      match_regex: '^kube\.var\.log\.containers\.(?!.*_{{ .Values.pipeline.appNamespace }}_).*$'
+      match_regex: '^kube\.var\.log\.containers\.(?!.*_kachabazar_).*$'
       kube_tag_prefix: kube.var.log.containers.
       merge_log: off
       labels: on
@@ -77,8 +77,8 @@ pipeline:
   outputs:
     - name: kafka
       match: kube.*
-      brokers: {{ include "logging.svcHost" (list . "kafka") }}:9092
-      topics: {{ .Values.kafka.topic.name }}
+      brokers: kafka.logging.svc.cluster.local:9092
+      topics: logs.raw
       format: json
       timestamp_key: _timestamp
       timestamp_format: iso8601

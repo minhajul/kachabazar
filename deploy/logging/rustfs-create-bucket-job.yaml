@@ -1,15 +1,12 @@
 apiVersion: batch/v1
 kind: Job
 metadata:
-  name: rustfs-create-bucket-{{ .Release.Revision }}
-  namespace: {{ .Release.Namespace }}
+  name: rustfs-create-bucket
   labels:
     app.kubernetes.io/name: rustfs
-    {{- include "logging.jobLabels" . | nindent 4 }}
-    {{- include "logging.labels" . | nindent 4 }}
+    app.kubernetes.io/component: setup-job
 spec:
   backoffLimit: 10
-  ttlSecondsAfterFinished: {{ .Values.jobs.ttlSecondsAfterFinished }}
   template:
     metadata:
       labels:
@@ -25,7 +22,7 @@ spec:
           type: RuntimeDefault
       initContainers:
         - name: s5cmd
-          image: {{ include "logging.image" .Values.images.s5cmd }}
+          image: peakcom/s5cmd:v2.3.0
           command: ["/bin/sh", "-c"]
           args:
             - |
@@ -38,9 +35,19 @@ spec:
                 /s5cmd mb "s3://$BUCKET"
               fi
               /s5cmd ls
-          {{- include "logging.s3ClientEnv" . | nindent 10 }}
+          envFrom:
+            - configMapRef:
+                name: s3-client
+          env:
+            - name: AWS_ACCESS_KEY_ID
+              valueFrom:
+                secretKeyRef: {name: rustfs-credentials, key: access-key}
+            - name: AWS_SECRET_ACCESS_KEY
+              valueFrom:
+                secretKeyRef: {name: rustfs-credentials, key: secret-key}
           resources:
-            {{- toYaml .Values.jobs.createBucket.resources | nindent 12 }}
+            requests: {cpu: 10m, memory: 16Mi}
+            limits: {cpu: 100m, memory: 64Mi}
           securityContext:
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true
@@ -48,25 +55,31 @@ spec:
               drop: [ALL]
       containers:
         - name: lifecycle
-          image: {{ include "logging.image" .Values.images.curl }}
+          image: curlimages/curl:8.23.0
           command: ["/bin/sh", "-c"]
           args:
             - |
               set -eu
               s3() { curl -sS --fail-with-body --aws-sigv4 "aws:amz:$AWS_REGION:s3" -u "$AWS_ACCESS_KEY_ID:$AWS_SECRET_ACCESS_KEY" "$@"; }
-              {{- if .Values.rustfs.lifecycle.enabled }}
-              body='<LifecycleConfiguration xmlns="http://s3.amazonaws.com/doc/2006-03-01/"><Rule><ID>expire-openobserve-logs</ID><Filter><Prefix>files/default/logs/</Prefix></Filter><Status>Enabled</Status><Expiration><Days>{{ add .Values.openobserve.retentionDays .Values.rustfs.lifecycle.graceDays }}</Days></Expiration></Rule></LifecycleConfiguration>'
+              # 14 days = ZO_COMPACT_DATA_RETENTION_DAYS (openobserve.yaml) + 7 days of grace
+              body='<LifecycleConfiguration xmlns="http://s3.amazonaws.com/doc/2006-03-01/"><Rule><ID>expire-openobserve-logs</ID><Filter><Prefix>files/default/logs/</Prefix></Filter><Status>Enabled</Status><Expiration><Days>14</Days></Expiration></Rule></LifecycleConfiguration>'
               md5=$(printf '%s' "$body" | md5sum | cut -d' ' -f1 | xxd -r -p | base64)
               s3 -X PUT -H "Content-MD5: $md5" -H "Content-Type: application/xml" --data-binary "$body" "$S3_ENDPOINT_URL/$BUCKET?lifecycle"
               s3 "$S3_ENDPOINT_URL/$BUCKET?lifecycle"
               echo
-              {{- else }}
-              s3 -X DELETE "$S3_ENDPOINT_URL/$BUCKET?lifecycle"
-              echo "lifecycle rules removed from $BUCKET"
-              {{- end }}
-          {{- include "logging.s3ClientEnv" . | nindent 10 }}
+          envFrom:
+            - configMapRef:
+                name: s3-client
+          env:
+            - name: AWS_ACCESS_KEY_ID
+              valueFrom:
+                secretKeyRef: {name: rustfs-credentials, key: access-key}
+            - name: AWS_SECRET_ACCESS_KEY
+              valueFrom:
+                secretKeyRef: {name: rustfs-credentials, key: secret-key}
           resources:
-            {{- toYaml .Values.jobs.createBucket.resources | nindent 12 }}
+            requests: {cpu: 10m, memory: 16Mi}
+            limits: {cpu: 100m, memory: 64Mi}
           securityContext:
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true

@@ -2,10 +2,8 @@ apiVersion: v1
 kind: Service
 metadata:
   name: rustfs
-  namespace: {{ .Release.Namespace }}
   labels:
     app.kubernetes.io/name: rustfs
-    {{- include "logging.labels" . | nindent 4 }}
 spec:
   selector:
     app.kubernetes.io/name: rustfs
@@ -21,11 +19,8 @@ apiVersion: apps/v1
 kind: StatefulSet
 metadata:
   name: rustfs
-  namespace: {{ .Release.Namespace }}
   labels:
     app.kubernetes.io/name: rustfs
-    {{- include "logging.labels" . | nindent 4 }}
-    {{- include "logging.versionLabel" .Values.images.rustfs | nindent 4 }}
 spec:
   serviceName: rustfs
   replicas: 1
@@ -48,7 +43,7 @@ spec:
           type: RuntimeDefault
       containers:
         - name: rustfs
-          image: {{ include "logging.image" .Values.images.rustfs }}
+          image: rustfs/rustfs:1.0.6
           env:
             - name: RUSTFS_VOLUMES
               value: /data
@@ -62,10 +57,10 @@ spec:
               value: warn
             - name: RUSTFS_ACCESS_KEY
               valueFrom:
-                secretKeyRef: {name: {{ include "logging.rustfsSecretName" . }}, key: access-key}
+                secretKeyRef: {name: rustfs-credentials, key: access-key}
             - name: RUSTFS_SECRET_KEY
               valueFrom:
-                secretKeyRef: {name: {{ include "logging.rustfsSecretName" . }}, key: secret-key}
+                secretKeyRef: {name: rustfs-credentials, key: secret-key}
           ports:
             - name: s3
               containerPort: 9000
@@ -79,7 +74,8 @@ spec:
             initialDelaySeconds: 15
             periodSeconds: 20
           resources:
-            {{- toYaml .Values.rustfs.resources | nindent 12 }}
+            requests: {cpu: 50m, memory: 128Mi}
+            limits: {cpu: 500m, memory: 512Mi}
           securityContext:
             allowPrivilegeEscalation: false
             capabilities:
@@ -99,4 +95,4 @@ spec:
         accessModes: [ReadWriteOnce]
         resources:
           requests:
-            storage: {{ .Values.rustfs.storage }}
+            storage: 5Gi

@@ -1,0 +1,308 @@
+{
+  "version": 8,
+  "title": "kachabazar overview",
+  "description": "Requests, 5xx error rate, stack traces and log levels",
+  "defaultDatetimeDuration": {
+    "type": "relative",
+    "endTime": 0,
+    "relativeTimePeriod": "30m",
+    "startTime": 0
+  },
+  "variables": {
+    "list": [],
+    "showDynamicFilters": true
+  },
+  "tabs": [
+    {
+      "tabId": "default",
+      "name": "Default",
+      "panels": [
+        {
+          "title": "Requests per service",
+          "description": "",
+          "id": "panel_1",
+          "type": "line",
+          "queryType": "sql",
+          "layout": {
+            "h": 9,
+            "i": 1,
+            "w": 24,
+            "x": 0,
+            "y": 0
+          },
+          "config": {
+            "decimals": 2,
+            "drilldown": [],
+            "legends_position": "bottom",
+            "show_legends": true,
+            "unit": "default"
+          },
+          "queries": [
+            {
+              "config": {
+                "promql_legend": ""
+              },
+              "query": "SELECT histogram(_timestamp) AS x_axis_1, kubernetes_container_name AS breakdown_1, count(*) AS y_axis_1 FROM \"kachabazar\" WHERE msg = 'http request' GROUP BY x_axis_1, breakdown_1 ORDER BY x_axis_1 ASC",
+              "fields": {
+                "stream": "kachabazar",
+                "stream_type": "logs",
+                "breakdown": [
+                  {
+                    "label": "service",
+                    "alias": "breakdown_1",
+                    "column": "breakdown_1",
+                    "color": null
+                  }
+                ],
+                "filter": {
+                  "conditions": [],
+                  "filterType": "group",
+                  "logicalOperator": "AND"
+                },
+                "x": [
+                  {
+                    "label": " ",
+                    "alias": "x_axis_1",
+                    "column": "x_axis_1",
+                    "aggregationFunction": "histogram",
+                    "args": [
+                      {
+                        "value": null
+                      }
+                    ],
+                    "color": null,
+                    "sortBy": "ASC"
+                  }
+                ],
+                "y": [
+                  {
+                    "label": "requests",
+                    "alias": "y_axis_1",
+                    "column": "y_axis_1",
+                    "aggregationFunction": "count",
+                    "color": null
+                  }
+                ],
+                "z": []
+              },
+              "customQuery": true,
+              "vrlFunctionQuery": ""
+            }
+          ]
+        },
+        {
+          "title": "5xx error rate per service (%)",
+          "description": "",
+          "id": "panel_2",
+          "type": "line",
+          "queryType": "sql",
+          "layout": {
+            "h": 9,
+            "i": 2,
+            "w": 24,
+            "x": 24,
+            "y": 0
+          },
+          "config": {
+            "decimals": 2,
+            "drilldown": [],
+            "legends_position": "bottom",
+            "show_legends": true,
+            "unit": "percent"
+          },
+          "queries": [
+            {
+              "config": {
+                "promql_legend": ""
+              },
+              "query": "SELECT histogram(_timestamp) AS x_axis_1, kubernetes_container_name AS breakdown_1, round(100.0 * sum(CASE WHEN status >= 500 THEN 1 ELSE 0 END) / count(*), 2) AS y_axis_1 FROM \"kachabazar\" WHERE msg = 'http request' GROUP BY x_axis_1, breakdown_1 ORDER BY x_axis_1 ASC",
+              "fields": {
+                "stream": "kachabazar",
+                "stream_type": "logs",
+                "breakdown": [
+                  {
+                    "label": "service",
+                    "alias": "breakdown_1",
+                    "column": "breakdown_1",
+                    "color": null
+                  }
+                ],
+                "filter": {
+                  "conditions": [],
+                  "filterType": "group",
+                  "logicalOperator": "AND"
+                },
+                "x": [
+                  {
+                    "label": " ",
+                    "alias": "x_axis_1",
+                    "column": "x_axis_1",
+                    "aggregationFunction": "histogram",
+                    "args": [
+                      {
+                        "value": null
+                      }
+                    ],
+                    "color": null,
+                    "sortBy": "ASC"
+                  }
+                ],
+                "y": [
+                  {
+                    "label": "error %",
+                    "alias": "y_axis_1",
+                    "column": "y_axis_1",
+                    "aggregationFunction": "count",
+                    "color": null
+                  }
+                ],
+                "z": []
+              },
+              "customQuery": true,
+              "vrlFunctionQuery": ""
+            }
+          ]
+        },
+        {
+          "title": "Payments stack traces",
+          "description": "",
+          "id": "panel_3",
+          "type": "bar",
+          "queryType": "sql",
+          "layout": {
+            "h": 9,
+            "i": 3,
+            "w": 24,
+            "x": 0,
+            "y": 9
+          },
+          "config": {
+            "decimals": 2,
+            "drilldown": [],
+            "legends_position": "bottom",
+            "show_legends": true,
+            "unit": "default"
+          },
+          "queries": [
+            {
+              "config": {
+                "promql_legend": ""
+              },
+              "query": "SELECT histogram(_timestamp) AS x_axis_1, count(*) AS y_axis_1 FROM \"kachabazar\" WHERE kubernetes_container_name = 'payments' AND log LIKE 'panic:%' GROUP BY x_axis_1 ORDER BY x_axis_1 ASC",
+              "fields": {
+                "stream": "kachabazar",
+                "stream_type": "logs",
+                "breakdown": [],
+                "filter": {
+                  "conditions": [],
+                  "filterType": "group",
+                  "logicalOperator": "AND"
+                },
+                "x": [
+                  {
+                    "label": " ",
+                    "alias": "x_axis_1",
+                    "column": "x_axis_1",
+                    "aggregationFunction": "histogram",
+                    "args": [
+                      {
+                        "value": null
+                      }
+                    ],
+                    "color": null,
+                    "sortBy": "ASC"
+                  }
+                ],
+                "y": [
+                  {
+                    "label": "traces",
+                    "alias": "y_axis_1",
+                    "column": "y_axis_1",
+                    "aggregationFunction": "count",
+                    "color": null
+                  }
+                ],
+                "z": []
+              },
+              "customQuery": true,
+              "vrlFunctionQuery": ""
+            }
+          ]
+        },
+        {
+          "title": "Log lines by level",
+          "description": "",
+          "id": "panel_4",
+          "type": "stacked",
+          "queryType": "sql",
+          "layout": {
+            "h": 9,
+            "i": 4,
+            "w": 24,
+            "x": 24,
+            "y": 9
+          },
+          "config": {
+            "decimals": 2,
+            "drilldown": [],
+            "legends_position": "bottom",
+            "show_legends": true,
+            "unit": "default"
+          },
+          "queries": [
+            {
+              "config": {
+                "promql_legend": ""
+              },
+              "query": "SELECT histogram(_timestamp) AS x_axis_1, level AS breakdown_1, count(*) AS y_axis_1 FROM \"kachabazar\" WHERE level IS NOT NULL GROUP BY x_axis_1, breakdown_1 ORDER BY x_axis_1 ASC",
+              "fields": {
+                "stream": "kachabazar",
+                "stream_type": "logs",
+                "breakdown": [
+                  {
+                    "label": "level",
+                    "alias": "breakdown_1",
+                    "column": "breakdown_1",
+                    "color": null
+                  }
+                ],
+                "filter": {
+                  "conditions": [],
+                  "filterType": "group",
+                  "logicalOperator": "AND"
+                },
+                "x": [
+                  {
+                    "label": " ",
+                    "alias": "x_axis_1",
+                    "column": "x_axis_1",
+                    "aggregationFunction": "histogram",
+                    "args": [
+                      {
+                        "value": null
+                      }
+                    ],
+                    "color": null,
+                    "sortBy": "ASC"
+                  }
+                ],
+                "y": [
+                  {
+                    "label": "lines",
+                    "alias": "y_axis_1",
+                    "column": "y_axis_1",
+                    "aggregationFunction": "count",
+                    "color": null
+                  }
+                ],
+                "z": []
+              },
+              "customQuery": true,
+              "vrlFunctionQuery": ""
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

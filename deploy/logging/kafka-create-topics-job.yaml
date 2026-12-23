@@ -1,17 +1,12 @@
-{{- with .Values.kafka.topic }}
-{{- end }}
 apiVersion: batch/v1
 kind: Job
 metadata:
-  name: kafka-create-topics-{{ .Release.Revision }}
-  namespace: {{ .Release.Namespace }}
+  name: kafka-create-topics
   labels:
     app.kubernetes.io/name: kafka
-    {{- include "logging.jobLabels" . | nindent 4 }}
-    {{- include "logging.labels" . | nindent 4 }}
+    app.kubernetes.io/component: setup-job
 spec:
   backoffLimit: 10
-  ttlSecondsAfterFinished: {{ .Values.jobs.ttlSecondsAfterFinished }}
   template:
     metadata:
       labels:
@@ -27,7 +22,7 @@ spec:
           type: RuntimeDefault
       containers:
         - name: create-topics
-          image: {{ include "logging.image" .Values.images.kafka }}
+          image: apache/kafka:4.4.0
           command: ["/bin/bash", "-c"]
           args:
             - |
@@ -35,17 +30,19 @@ spec:
               T=/opt/kafka/bin/kafka-topics.sh
               echo "waiting for $BOOTSTRAP ..."
               until $T --bootstrap-server "$BOOTSTRAP" --list >/dev/null 2>&1; do sleep 5; done
+              # retention.ms: 48 hours
               $T --bootstrap-server "$BOOTSTRAP" --create --if-not-exists \
-                --topic {{ .Values.kafka.topic.name }} --partitions {{ int .Values.kafka.topic.partitions }} --replication-factor 1 \
-                --config retention.ms={{ mul .Values.kafka.topic.retentionHours 3600000 }}
-              $T --bootstrap-server "$BOOTSTRAP" --describe --topic {{ .Values.kafka.topic.name }}
+                --topic logs.raw --partitions 6 --replication-factor 1 \
+                --config retention.ms=172800000
+              $T --bootstrap-server "$BOOTSTRAP" --describe --topic logs.raw
           env:
             - name: BOOTSTRAP
-              value: {{ include "logging.svcHost" (list . "kafka") }}:9092
+              value: kafka.logging.svc.cluster.local:9092
             - name: KAFKA_HEAP_OPTS
-              value: {{ .Values.jobs.createTopics.heapOpts | quote }}
+              value: "-Xmx128m"
           resources:
-            {{- toYaml .Values.jobs.createTopics.resources | nindent 12 }}
+            requests: {cpu: 50m, memory: 128Mi}
+            limits: {cpu: 500m, memory: 384Mi}
           securityContext:
             allowPrivilegeEscalation: false
             capabilities:
