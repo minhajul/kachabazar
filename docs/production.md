@@ -37,15 +37,15 @@ checked against the pinned versions.
   - 3 brokers plus a separate 3-node controller quorum (`process.roles=controller`). Kafka's
     docs advise against combined mode in critical deployments; 3 controllers survive 1 failure.
   - Create `logs.raw` with `--replication-factor 3 --config min.insync.replicas=2`. Drop the
-    chart's `KAFKA_*_REPLICATION_FACTOR` / `*_MIN_ISR` overrides of `1` so internal topics get
-    Kafka's defaults (3 / 2). The image maps env vars to properties (`.` → `_`, `_` → `__`,
-    `-` → `___`), e.g. `KAFKA_MIN_INSYNC_REPLICAS`.
+    `KAFKA_*_REPLICATION_FACTOR` / `*_MIN_ISR` overrides of `1` in `kafka.yaml` so
+    internal topics get Kafka's defaults (3 / 2). The image maps env vars to properties
+    (`.` → `_`, `_` → `__`, `-` → `___`), e.g. `KAFKA_MIN_INSYNC_REPLICAS`.
   - Consumer parallelism is capped by the partition count. Partitions can be added later
     (`kafka-topics.sh --alter`), never removed.
   - Producer: librdkafka 2.15.0 (in Fluent Bit 5.2.1) defaults to `acks=all`, but
     `enable.idempotence` to `false`. Set `rdkafka.request.required.acks: -1` and
-    `rdkafka.enable.idempotence: true` in `files/collector.yaml`, so retries neither duplicate
-    nor reorder messages in a partition.
+    `rdkafka.enable.idempotence: true` in `deploy/logging/files/collector.yaml`, so retries
+    neither duplicate nor reorder messages in a partition.
 - **Consumers:**
   - Raise the consumer StatefulSet's replicas. Each pod joins group `openobserve-sink` with its
     own buffer PVC; pods beyond the partition count sit idle. Give each its own `client_id`.
@@ -64,8 +64,9 @@ checked against the pinned versions.
   The lab's brief left out NATS and Postgres, hence local mode with SQLite.
 - **Storage:** RustFS in distributed mode (several nodes and drives, erasure-coded) or a managed
   S3; a single-drive RustFS can't be expanded in place. Keep tiers apart: Kafka holds raw data
-  for replay (hours to days), OpenObserve holds searchable data (`openobserve.retentionDays`),
-  and long-term archives belong in a separate bucket with its own lifecycle.
+  for replay (hours to days), OpenObserve holds searchable data
+  (`ZO_COMPACT_DATA_RETENTION_DAYS`), and long-term archives belong in a
+  separate bucket with its own lifecycle.
 - **A central processing stage:** a processor tier (Vector, Logstash or a second Fluent Bit
   tier) consumes `logs.raw` and writes a parsed topic or straight to OpenObserve. Parsing rules
   then ship without rolling the DaemonSet, and after a parsing fix you replay `logs.raw`. The
