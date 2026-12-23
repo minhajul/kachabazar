@@ -33,10 +33,10 @@ flowchart LR
 |---|---|---|
 | App | `kachabazar:<git commit>` | built locally; distroless static image, ~7 MB |
 | Kafka | `apache/kafka:4.4.0` | 1 node, KRaft combined mode |
-| Collector / consumer | `fluent/fluent-bit:5.2.1` | YAML config |
-| Search, UI, alerts | `public.ecr.aws/zinclabs/openobserve:v1.2.0` | local mode (SQLite metadata), data in S3 |
-| Object storage | `rustfs/rustfs:1.0.6` | single node, single volume |
-| Setup Jobs | `peakcom/s5cmd:v2.3.0`, `apache/kafka:4.4.0`, `curlimages/curl:8.23.0` | bucket, topic, OpenObserve alerts and dashboard |
+| Collector / consumer | `fluent/fluent-bit:5.2.2` | YAML config |
+| Search, UI, alerts | `public.ecr.aws/zinclabs/openobserve:v1.3.0` | local mode (SQLite metadata), data in S3 |
+| Object storage | `rustfs/rustfs:1.1.0` | single node, single volume |
+| Setup Jobs | `peakcom/s5cmd:v2.3.0`, `apache/kafka:4.4.0`, `curlimages/curl:8.24.0` | bucket, topic, OpenObserve alerts and dashboard |
 | Cluster | kind v0.33.0, `kindest/node:v1.37.0` | 1 control-plane + 2 workers |
 
 Requests total ~1.3 GiB and limits ~4 GiB, plus ~17 GiB of PVCs: it fits an 8 GB laptop; give
