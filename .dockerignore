@@ -1,7 +1,6 @@
 .git
 bin
 deploy
-charts
 README.md
 Makefile
 *.md

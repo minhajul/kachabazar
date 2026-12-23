@@ -1,0 +1,93 @@
+service:
+  flush: 1
+  log_level: info
+  http_server: on
+  http_listen: 0.0.0.0
+  http_port: 2020
+  health_check: on
+  storage.path: /var/fluent-bit/state/buffer/
+  storage.sync: normal
+  storage.backlog.mem_limit: 16M
+  storage.max_chunks_up: 64
+  scheduler.base: 2
+  scheduler.cap: 30
+
+pipeline:
+  inputs:
+    - name: tail
+      tag: kube.*
+      path: /var/log/containers/*.log
+      exclude_path: /var/log/containers/*_logging_*.log
+      multiline.parser: cri
+      db: /var/fluent-bit/state/tail-containers.db
+      db.locking: true
+      read_from_head: true
+      refresh_interval: 5
+      rotate_wait: 30
+      skip_long_lines: on
+      buffer_chunk_size: 64k
+      buffer_max_size: 512k
+      storage.type: filesystem
+
+  filters:
+    - name: rewrite_tag
+      match_regex: '^kube\.var\.log\.containers\.[^.]+_kachabazar_[^.]+\.log$'
+      rule: $stream ^stderr$ kube.var.log.containers.stderr.$TAG[4].log false
+      emitter_name: split_stderr
+      emitter_storage.type: filesystem
+      emitter_mem_buf_limit: 16M
+
+    - name: multiline
+      match: kube.*_kachabazar_*
+      multiline.key_content: log
+      multiline.parser: go
+      buffer: on
+      flush_ms: 1000
+      emitter_name: multiline_go
+      emitter_storage.type: filesystem
+      emitter_mem_buf_limit: 32M
+
+    - name: kubernetes
+      match_regex: '^kube\.var\.log\.containers\.[^.]+_kachabazar_[^.]+\.log$'
+      kube_tag_prefix: kube.var.log.containers.
+      merge_log: on
+      keep_log: off
+      labels: on
+      annotations: off
+      k8s-logging.exclude: on
+      buffer_size: 0
+    - name: kubernetes
+      match: kube.var.log.containers.stderr.*
+      kube_tag_prefix: kube.var.log.containers.stderr.
+      merge_log: on
+      keep_log: off
+      labels: on
+      annotations: off
+      k8s-logging.exclude: on
+      buffer_size: 0
+    - name: kubernetes
+      match_regex: '^kube\.var\.log\.containers\.(?!.*_kachabazar_).*$'
+      kube_tag_prefix: kube.var.log.containers.
+      merge_log: off
+      labels: on
+      annotations: off
+      k8s-logging.exclude: on
+      buffer_size: 0
+
+  outputs:
+    - name: kafka
+      match: kube.*
+      brokers: kafka.logging.svc.cluster.local:9092
+      topics: logs.raw
+      format: json
+      timestamp_key: _timestamp
+      timestamp_format: iso8601
+      retry_limit: no_limits
+      storage.total_limit_size: 512M
+      rdkafka.client.id: fluent-bit-${NODE_NAME}
+      rdkafka.compression.codec: lz4
+      rdkafka.topic.metadata.propagation.max.ms: 600000
+      rdkafka.message.timeout.ms: 0
+      rdkafka.queue.buffering.max.kbytes: 16384
+      rdkafka.queue.buffering.max.messages: 20000
+      rdkafka.log.connection.close: false

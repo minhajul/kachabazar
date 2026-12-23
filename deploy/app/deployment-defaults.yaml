@@ -1,0 +1,84 @@
+# JSON patch applied to every Deployment in this directory (see kustomization.yaml).
+- op: add
+  path: /spec/replicas
+  value: 2
+- op: add
+  path: /spec/revisionHistoryLimit
+  value: 3
+
+- op: add
+  path: /spec/template/spec/automountServiceAccountToken
+  value: false
+- op: add
+  path: /spec/template/spec/enableServiceLinks
+  value: false
+- op: add  # must stay above the preStop sleep below
+  path: /spec/template/spec/terminationGracePeriodSeconds
+  value: 20
+- op: add
+  path: /spec/template/spec/securityContext
+  value:
+    runAsNonRoot: true
+    seccompProfile:
+      type: RuntimeDefault
+- op: add  # pod-template-hash keeps the count per service and per revision
+  path: /spec/template/spec/topologySpreadConstraints
+  value:
+    - maxSkew: 1
+      topologyKey: kubernetes.io/hostname
+      whenUnsatisfiable: DoNotSchedule
+      nodeTaintsPolicy: Honor
+      matchLabelKeys: [pod-template-hash]
+      labelSelector:
+        matchLabels:
+          app.kubernetes.io/name: kachabazar
+
+- op: add
+  path: /spec/template/spec/containers/0/envFrom
+  value:
+    - configMapRef:
+        name: kachabazar-config
+- op: add
+  path: /spec/template/spec/containers/0/env/-
+  value:
+    name: GOMEMLIMIT
+    valueFrom:
+      resourceFieldRef:
+        resource: limits.memory
+- op: add
+  path: /spec/template/spec/containers/0/imagePullPolicy
+  value: IfNotPresent
+- op: add
+  path: /spec/template/spec/containers/0/ports
+  value:
+    - name: http
+      containerPort: 8080
+- op: add
+  path: /spec/template/spec/containers/0/lifecycle
+  value:
+    preStop:
+      sleep:
+        seconds: 5
+- op: add
+  path: /spec/template/spec/containers/0/readinessProbe
+  value:
+    httpGet: {path: /healthz, port: http}
+    periodSeconds: 5
+- op: add
+  path: /spec/template/spec/containers/0/livenessProbe
+  value:
+    httpGet: {path: /healthz, port: http}
+    initialDelaySeconds: 5
+    periodSeconds: 10
+- op: add
+  path: /spec/template/spec/containers/0/resources
+  value:
+    requests: {cpu: 20m, memory: 16Mi}
+    limits: {cpu: 200m, memory: 64Mi}
+- op: add
+  path: /spec/template/spec/containers/0/securityContext
+  value:
+    allowPrivilegeEscalation: false
+    readOnlyRootFilesystem: true
+    capabilities:
+      drop: [ALL]

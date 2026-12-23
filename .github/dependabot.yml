@@ -8,12 +8,11 @@ updates:
       base-images:
         patterns: ["*"]
 
-  - package-ecosystem: helm
-    directories: ["/charts/logging", "/charts/kachabazar"]
+  # Image tags in the Kubernetes manifests
+  - package-ecosystem: docker
+    directory: /deploy/logging
     schedule:
       interval: weekly
-    ignore:
-      - dependency-name: kachabazar
     groups:
       pipeline-images:
         patterns: ["*"]

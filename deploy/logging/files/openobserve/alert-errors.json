@@ -1,0 +1,20 @@
+{
+  "name": "kachabazar-error-volume",
+  "stream_type": "logs",
+  "stream_name": "kachabazar",
+  "is_real_time": false,
+  "enabled": true,
+  "description": "a service logged more than 400 ERROR lines over 5 minutes",
+  "query_condition": {
+    "type": "sql",
+    "sql": "SELECT kubernetes_container_name, count(*) AS error_lines FROM \"kachabazar\" WHERE level = 'ERROR' OR log LIKE '%Z ERROR [%' GROUP BY kubernetes_container_name HAVING count(*) > 400"
+  },
+  "trigger_condition": {
+    "period": 5,
+    "frequency": 1,
+    "operator": ">=",
+    "threshold": 1,
+    "silence": 5
+  },
+  "destinations": ["kachabazar-alerts-fired"]
+}

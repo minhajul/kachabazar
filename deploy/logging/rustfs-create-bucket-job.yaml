@@ -1,0 +1,77 @@
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: rustfs-create-bucket
+  labels:
+    app.kubernetes.io/name: rustfs
+    app.kubernetes.io/component: setup-job
+spec:
+  backoffLimit: 10
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: rustfs-create-bucket
+    spec:
+      restartPolicy: OnFailure
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext:
+        runAsUser: 65534
+        runAsNonRoot: true
+        seccompProfile:
+          type: RuntimeDefault
+      initContainers:
+        - name: s5cmd
+          image: peakcom/s5cmd:v2.3.0
+          command: ["/bin/sh", "-c"]
+          args:
+            - |
+              set -eu
+              echo "waiting for RustFS at $S3_ENDPOINT_URL ..."
+              until /s5cmd ls >/dev/null 2>&1; do sleep 3; done
+              if /s5cmd ls | grep -q "s3://$BUCKET\$"; then
+                echo "bucket $BUCKET already exists"
+              else
+                /s5cmd mb "s3://$BUCKET"
+              fi
+              /s5cmd ls
+          envFrom:
+            - configMapRef:
+                name: s3-client
+            - secretRef:
+                name: rustfs-credentials
+          resources:
+            requests: {cpu: 10m, memory: 16Mi}
+            limits: {cpu: 100m, memory: 64Mi}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+      containers:
+        - name: lifecycle
+          image: curlimages/curl:8.23.0
+          command: ["/bin/sh", "-c"]
+          args:
+            - |
+              set -eu
+              s3() { curl -sS --fail-with-body --aws-sigv4 "aws:amz:$AWS_REGION:s3" -u "$AWS_ACCESS_KEY_ID:$AWS_SECRET_ACCESS_KEY" "$@"; }
+              # A backstop, 7 days after OpenObserve should have deleted the data itself
+              body='<LifecycleConfiguration xmlns="http://s3.amazonaws.com/doc/2006-03-01/"><Rule><ID>expire-openobserve-logs</ID><Filter><Prefix>files/default/logs/</Prefix></Filter><Status>Enabled</Status><Expiration><Days>'"$((RETENTION_DAYS + 7))"'</Days></Expiration></Rule></LifecycleConfiguration>'
+              md5=$(printf '%s' "$body" | md5sum | cut -d' ' -f1 | xxd -r -p | base64)
+              s3 -X PUT -H "Content-MD5: $md5" -H "Content-Type: application/xml" --data-binary "$body" "$S3_ENDPOINT_URL/$BUCKET?lifecycle"
+              s3 "$S3_ENDPOINT_URL/$BUCKET?lifecycle"
+              echo
+          envFrom:
+            - configMapRef:
+                name: s3-client
+            - secretRef:
+                name: rustfs-credentials
+          resources:
+            requests: {cpu: 10m, memory: 16Mi}
+            limits: {cpu: 100m, memory: 64Mi}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]

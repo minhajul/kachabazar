@@ -1,0 +1,41 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+namespace: logging
+
+resources:
+  - namespace.yaml
+  - networkpolicy.yaml
+  - secrets.yaml
+  - rustfs.yaml
+  - rustfs-create-bucket-job.yaml
+  - kafka.yaml
+  - kafka-create-topics-job.yaml
+  - openobserve.yaml
+  - openobserve-setup.yaml
+  - fluent-bit-consumer.yaml
+  - fluent-bit-collector.yaml
+
+# Generated names carry a content hash, so a changed file rolls the pods that use it.
+configMapGenerator:
+  - name: s3-client
+    literals:
+      - BUCKET=openobserve
+      - S3_ENDPOINT_URL=http://rustfs.logging.svc.cluster.local:9000
+      - AWS_REGION=us-east-1
+      - RETENTION_DAYS=7  # OpenObserve refuses less than 3
+  - name: fluent-bit-collector
+    files:
+      - fluent-bit.yaml=files/collector.yaml
+  - name: fluent-bit-consumer
+    files:
+      - fluent-bit.yaml=files/consumer.yaml
+  - name: openobserve-setup
+    files:
+      - files/openobserve/setup.sh
+      - files/openobserve/stream.json
+      - files/openobserve/template.json
+      - files/openobserve/destination.json
+      - files/openobserve/alert.json
+      - files/openobserve/alert-errors.json
+      - files/openobserve/dashboard.json

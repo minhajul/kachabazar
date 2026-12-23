@@ -1,0 +1,9 @@
+{
+  "name": "kachabazar-alerts-fired",
+  "type": "http",
+  "url": "http://openobserve.logging.svc.cluster.local:5080/api/default/alerts_fired/_json",
+  "method": "post",
+  "skip_tls_verify": false,
+  "template": "kachabazar-alert",
+  "headers": {"Authorization": "Basic __BASIC_AUTH__"}
+}

@@ -9,8 +9,8 @@ endif
 IMAGE := $(IMAGE_REPO):$(TAG)
 
 TIMEOUT      ?= 10m
-APP_ARGS     ?=
-LOGGING_ARGS ?=
+APP_DIR      ?= deploy/app
+LOGGING_DIR  ?= deploy/logging
 N            ?= 10000
 RPS          ?=
 GROUP        ?= openobserve-sink
@@ -24,9 +24,8 @@ LOADED_TAG_FILE     := $(BIN)/.loaded-tag-$(CLUSTER)
 
 KUBE_CONTEXT ?= kind-$(CLUSTER)
 KUBECTL      ?= kubectl --context $(KUBE_CONTEXT)
-HELM         ?= helm --kube-context $(KUBE_CONTEXT)
-HELM_UPGRADE  = $(HELM) upgrade --install --create-namespace --reset-values --wait --wait-for-jobs --timeout $(TIMEOUT)
-LOGGING_IMAGES = helm template logging charts/logging -n logging | awk '$$1 == "image:" {gsub(/"/, "", $$2); print $$2}'
+LOGGING_IMAGES = kubectl kustomize $(LOGGING_DIR) | sed -n 's/^[- ]*image: //p'
+SETUP_JOBS    := -l app.kubernetes.io/component=setup-job
 
 go-install = GOBIN=$(BIN) go install $(1)@$(2) && mv $(BIN)/$(notdir $(1)) $@
 
@@ -56,12 +55,19 @@ load: $(KIND) ## Load the app image into the kind nodes
 	$(KIND) load docker-image $(IMAGE) $(IMAGE_REPO):dev --name $(CLUSTER)
 	@mkdir -p $(BIN) && echo '$(TAG)' > $(LOADED_TAG_FILE)
 
-deploy-logging: ## Install/upgrade the logging chart: RustFS, OpenObserve, Kafka, Fluent Bit (namespace logging)
-	$(HELM_UPGRADE) logging charts/logging -n logging $(LOGGING_ARGS)
+# Jobs are immutable, so the (idempotent) setup Jobs are deleted and run again on every deploy.
+deploy-logging: ## Apply deploy/logging and wait: RustFS, OpenObserve, Kafka, Fluent Bit (LOGGING_DIR=... for an overlay)
+	$(KUBECTL) -n logging delete job $(SETUP_JOBS) --ignore-not-found --cascade=foreground
+	$(KUBECTL) apply -k $(LOGGING_DIR)
+	$(KUBECTL) -n logging rollout status statefulset,daemonset --timeout=$(TIMEOUT)
+	$(KUBECTL) -n logging wait job $(SETUP_JOBS) --for=condition=Complete --timeout=$(TIMEOUT)
 
-deploy-app: ## Install/upgrade the kachabazar chart: the four services (namespace kachabazar)
-	$(HELM_UPGRADE) kachabazar charts/kachabazar -n kachabazar \
-		--set-string image.tag=$$(cat $(LOADED_TAG_FILE) 2>/dev/null || echo dev) $(APP_ARGS)
+deploy-app: ## Apply deploy/app with the loaded image and wait: the four services (APP_DIR=... for an overlay)
+	tag=$$(cat $(LOADED_TAG_FILE) 2>/dev/null || echo dev); \
+	$(KUBECTL) kustomize $(APP_DIR) \
+		| sed "s|image: kachabazar:dev$$|image: $(IMAGE_REPO):$$tag|" \
+		| $(KUBECTL) apply -f -
+	$(KUBECTL) -n kachabazar rollout status deployment --timeout=$(TIMEOUT)
 
 reload: build load deploy-app ## Rebuild the image and roll the app onto it
 
@@ -83,12 +89,12 @@ purge: clean ## clean + the third-party images this lab uses + unused Docker bui
 	done
 	@echo "Pruning unused Docker build cache (shared with other projects; it is only a cache)"
 	docker builder prune -f
-	rm -f $(KIND) $(KUBECONFORM)
+	rm -rf $(KIND) $(KUBECONFORM) $(BIN)/schemas
 
 ##@ Use
 
 ui: ## Port-forward OpenObserve (:5080) and the RustFS console (:9001); Ctrl-C to stop
-	@echo "OpenObserve:    http://localhost:5080  (credentials: charts/logging/values.yaml)"
+	@echo "OpenObserve:    http://localhost:5080  (credentials: deploy/logging/secrets.yaml)"
 	@echo "RustFS console: http://localhost:9001"
 	@trap 'kill 0' INT TERM EXIT; \
 	$(KUBECTL) -n logging port-forward svc/openobserve 5080:5080 & \
@@ -128,10 +134,10 @@ e2e: ## End-to-end checks on the running cluster: trace, stack traces, outage wi
 	E2E_PROBE_IMAGE=$$($(LOGGING_IMAGES) | grep -m1 /curl:) \
 		go test -tags e2e -count=1 -v -timeout 20m ./e2e
 
-lint: $(KUBECONFORM) ## helm lint both charts and validate their rendered manifests with kubeconform
-	@for c in kachabazar logging; do \
-		helm lint --quiet charts/$$c; \
-		printf '%-18s ' "charts/$$c"; helm template $$c charts/$$c -n $$c | $(KUBECONFORM) -strict -summary -; \
+lint: $(KUBECONFORM) ## Build every kustomization and validate the manifests with kubeconform
+	@mkdir -p $(BIN)/schemas; \
+	for k in $$(find deploy -name kustomization.yaml | sort); do d=$${k%/*}; \
+		printf '%-32s ' "$$d"; kubectl kustomize $$d | $(KUBECONFORM) -cache $(BIN)/schemas -strict -summary -; \
 	done
 
 $(KIND):

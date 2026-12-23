@@ -1,0 +1,20 @@
+{
+  "name": "kachabazar-payments-error-rate",
+  "stream_type": "logs",
+  "stream_name": "kachabazar",
+  "is_real_time": false,
+  "enabled": true,
+  "description": "payments 5xx rate above 10% over 5 minutes",
+  "query_condition": {
+    "type": "sql",
+    "sql": "SELECT round(100.0 * sum(CASE WHEN status >= 500 THEN 1 ELSE 0 END) / count(*), 2) AS error_pct FROM \"kachabazar\" WHERE kubernetes_container_name = 'payments' AND msg = 'http request' HAVING round(100.0 * sum(CASE WHEN status >= 500 THEN 1 ELSE 0 END) / count(*), 2) > 10"
+  },
+  "trigger_condition": {
+    "period": 5,
+    "frequency": 1,
+    "operator": ">=",
+    "threshold": 1,
+    "silence": 5
+  },
+  "destinations": ["kachabazar-alerts-fired"]
+}
