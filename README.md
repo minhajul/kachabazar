@@ -213,8 +213,6 @@ Events keep their original `_timestamp`.
 - `make e2e` (Go tests in `e2e/`, build tag `e2e`): a trace reaches all four services, payments
   stack traces arrive whole, two chaos bursts (one during an OpenObserve outage) arrive
   complete, and the NetworkPolicies allow and block what they should
-- Dependabot proposes weekly, grouped updates for base images, the kind node image, the
-  pipeline images and Go
 
 ## Repository layout
 
