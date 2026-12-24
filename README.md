@@ -188,8 +188,8 @@ WHERE burst_id = '<burst_id>'
 ```
 
 Expect `unique_seq` = N (nothing lost) and `events` = N + 2 (the start and finish lines carry
-the `burst_id` too); more is an at-least-once duplicate. The consumer retries forever and
-buffers on a 2 GiB PVC; once that is full it pauses, and the backlog waits in Kafka (48h).
+the `burst_id` too); more is an at-least-once duplicate. The consumer retries forever: it
+holds a few chunks on its PVC, then pauses, and the backlog waits in Kafka (48h).
 Events keep their original `_timestamp`.
 
 ## Troubleshooting
