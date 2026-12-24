@@ -42,7 +42,7 @@ checked against the pinned versions.
     (`.` → `_`, `_` → `__`, `-` → `___`), e.g. `KAFKA_MIN_INSYNC_REPLICAS`.
   - Consumer parallelism is capped by the partition count. Partitions can be added later
     (`kafka-topics.sh --alter`), never removed.
-  - Producer: librdkafka 2.15.0 (in Fluent Bit 5.2.1) defaults to `acks=all`, but
+  - Producer: librdkafka 2.15.0 (in Fluent Bit 5.2.2) defaults to `acks=all`, but
     `enable.idempotence` to `false`. Set `rdkafka.request.required.acks: -1` and
     `rdkafka.enable.idempotence: true` in `deploy/logging/files/collector.yaml`, so retries
     neither duplicate nor reorder messages in a partition.

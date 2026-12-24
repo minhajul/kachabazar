@@ -277,7 +277,7 @@ func consumerFailures(t *testing.T, f *forward) int {
 }
 
 func TestNoLossThroughOpenObserveOutage(t *testing.T) {
-	const n = 5000
+	const n = 50000
 	start := time.Now()
 	consumer := &forward{ns: loggingNS, target: "sts/fluent-bit-consumer", remote: 2020, health: "/"}
 	if err := consumer.start(); err != nil {

@@ -22,7 +22,7 @@ spec:
           type: RuntimeDefault
       containers:
         - name: setup
-          image: curlimages/curl:8.23.0
+          image: curlimages/curl:8.24.0
           command: ["/bin/sh", "/setup/setup.sh"]
           env:
             - name: O2_URL

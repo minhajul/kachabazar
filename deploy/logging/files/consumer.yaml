@@ -8,7 +8,9 @@ service:
   storage.path: /var/fluent-bit/buffer/
   storage.sync: normal
   storage.backlog.mem_limit: 16M
-  storage.max_chunks_up: 32
+  # With buffer_max_size below, this bounds memory: at the limit the input pauses and the backlog
+  # waits in Kafka.
+  storage.max_chunks_up: 8
   scheduler.base: 2
   scheduler.cap: 30
 
@@ -22,7 +24,9 @@ pipeline:
       client_id: fluent-bit-consumer
       format: json
       poll_ms: 100
+      buffer_max_size: 2M
       rdkafka.auto.offset.reset: earliest
+      rdkafka.queued.max.messages.kbytes: 8192
       storage.type: filesystem
       storage.pause_on_chunks_overlimit: on
 
@@ -40,16 +44,17 @@ pipeline:
       match: kafka.*
       operation: lift
       nested_under: payload
-    - name: rewrite_tag
-      match: kafka.*
-      rule: $kubernetes['namespace_name'] ^kachabazar$ app.kachabazar false
-      emitter_name: route_kachabazar
-      emitter_storage.type: filesystem
-      emitter_mem_buf_limit: 32M
 
+  # Both outputs read the same chunks and keep their own records. Don't route with rewrite_tag
+  # instead: when its buffer fills up in a burst, records keep their old tag and go to the wrong
+  # stream.
   outputs:
     - name: http
-      match: app.kachabazar
+      match: '*'
+      processors:
+        logs:
+          - name: grep
+            regex: $kubernetes['namespace_name'] ^kachabazar$
       host: openobserve.logging.svc.cluster.local
       port: 5080
       uri: /api/default/kachabazar/_json
@@ -61,7 +66,11 @@ pipeline:
       retry_limit: no_limits
       storage.total_limit_size: 1G
     - name: http
-      match: kafka.*
+      match: '*'
+      processors:
+        logs:
+          - name: grep
+            exclude: $kubernetes['namespace_name'] ^kachabazar$
       host: openobserve.logging.svc.cluster.local
       port: 5080
       uri: /api/default/kubernetes/_json
@@ -71,4 +80,4 @@ pipeline:
       http_user: ${ZO_ROOT_USER_EMAIL}
       http_passwd: ${ZO_ROOT_USER_PASSWORD}
       retry_limit: no_limits
-      storage.total_limit_size: 512M
+      storage.total_limit_size: 1G
