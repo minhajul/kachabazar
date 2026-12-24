@@ -6,18 +6,18 @@ What to change where, and how the manifests fit together. For a quick start, see
 ## Changing something
 
 Edit the manifest and run `make deploy-app` or `make deploy-logging`; `kubectl kustomize
-deploy/app` prints the result first, and `make lint` validates it. For a variant you want to
-switch to and back from, add an overlay next to
-[`payments-errors`](../deploy/overlays/payments-errors/kustomization.yaml):
+deploy/app` prints the result first, and `make lint` validates it. To deploy a Kustomize overlay
+of your own instead, pass its directory as `APP_DIR` or `LOGGING_DIR`.
+
+For a quick experiment, change a running service directly and undo it with a trailing `-`:
 
 ```sh
-make deploy-app APP_DIR=deploy/overlays/payments-errors   # payments fails 40% of the time
-make deploy-app                                           # back to the defaults
+kubectl -n kachabazar set env deploy/payments ERROR_RATE=0.4   # payments fails 40% of the time
+kubectl -n kachabazar set env deploy/payments ERROR_RATE-      # back to the shared value
 ```
 
-`LOGGING_DIR` does the same for `make deploy-logging`. Without `make`, `kubectl apply -k
-deploy/app` works too, but uses the image `kachabazar:dev`; `make` substitutes the git-commit tag
-it loaded.
+Without `make`, `kubectl apply -k deploy/app` works too, but uses the image `kachabazar:dev`;
+`make` substitutes the git-commit tag it loaded.
 
 `kubectl apply` never deletes what you remove or rename in the manifests: use `kubectl delete`,
 or `make down` for a fresh cluster. `kubectl delete -k deploy/logging` removes that half,

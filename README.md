@@ -79,7 +79,7 @@ Run `make` to list every target. The ones you'll use most:
 
 | Target | Does |
 |---|---|
-| `make deploy-app` / `make deploy-logging` | `kubectl apply` one half and wait; `APP_DIR` / `LOGGING_DIR` pick another kustomization, e.g. `APP_DIR=deploy/overlays/payments-errors` |
+| `make deploy-app` / `make deploy-logging` | `kubectl apply` one half and wait; `APP_DIR` / `LOGGING_DIR` pick another kustomization |
 | `make chaos N=50000 [RPS=5000]` | burst of N log lines from the gateway, tagged `burst_id` and `seq` (max 1,000,000; 2 bursts per pod at once) |
 | `make logs` / `status` / `lag` | tail app logs / list pods / Kafka consumer lag (`GROUP=` for another group) |
 | `make reload` | rebuild the image and roll the app onto it |
@@ -151,18 +151,18 @@ A 409 or 402 is the random `ERROR_RATE`; retry with a new ID.
 
 ### 2. A stack trace arrives as one event
 
-Run `make deploy-app APP_DIR=deploy/overlays/payments-errors` (payments fails 40% of the time),
-wait a minute, then run query 4. Each row holds a whole trace, from `panic: runtime error: …` to
-`created by …`, where `kubectl -n kachabazar logs deploy/payments` shows ~18 lines. Reset with
-`make deploy-app`.
+Run `kubectl -n kachabazar set env deploy/payments ERROR_RATE=0.4` (payments fails 40% of the
+time), wait a minute, then run query 4. Each row holds a whole trace, from
+`panic: runtime error: …` to `created by …`, where `kubectl -n kachabazar logs deploy/payments`
+shows ~18 lines. Reset with `kubectl -n kachabazar set env deploy/payments ERROR_RATE-`.
 
 ### 3. The alerts fire
 
-1. **Trigger:** `make deploy-app APP_DIR=deploy/overlays/payments-errors` (~20% 502s).
+1. **Trigger:** `kubectl -n kachabazar set env deploy/payments ERROR_RATE=0.4` (~20% 502s).
 2. **Watch:** within a few minutes (about 2.5 in a test run) an event lands in stream
    `alerts_fired`, and the dashboard's error-rate panel climbs. Both alerts fire: orders logged
    about 220 ERROR lines per 5 minutes at default load and about 720 here.
-3. **Reset:** `make deploy-app`
+3. **Reset:** `kubectl -n kachabazar set env deploy/payments ERROR_RATE-`
 
 A 10,000-line `make chaos` burst also fires the error-volume alert for the gateway. Tune both in
 `deploy/logging/files/openobserve/alert*.json`; the error-volume threshold is an absolute count,
@@ -223,7 +223,6 @@ e2e/                      end-to-end tests (make e2e)
 deploy/app                manifests: the four services
 deploy/logging            manifests: Fluent Bit, Kafka, OpenObserve, RustFS
   files/                  Fluent Bit configs; openobserve/ holds the alerts, dashboard and setup script
-deploy/overlays           variants of the above; payments-errors makes payments fail 40% of the time
 deploy/kind-config.yaml   kind cluster (larger container log rotation for bursts)
 docs/                     configuration reference; limitations and scaling
 ```
